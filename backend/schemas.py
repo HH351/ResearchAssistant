@@ -1,0 +1,197 @@
+from pydantic import BaseModel, EmailStr, Field
+from typing import Optional, List, Any
+from datetime import datetime
+
+# ============ 用户相关 ============
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+    full_name: Optional[str] = None
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    email: Optional[str]
+    full_name: Optional[str]
+    avatar_url: Optional[str]
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+# ============ 论文相关 ============
+class PaperSearch(BaseModel):
+    query: str
+    limit: int = 20
+    offset: int = 0
+
+class PaperCreate(BaseModel):
+    workspace_id: str
+    title: str
+    authors: Optional[List[dict]] = None
+    abstract: Optional[str] = None
+    publication_year: Optional[int] = None
+    venue: Optional[str] = None
+    citation_count: int = 0
+    pdf_url: Optional[str] = None
+    semantic_scholar_id: Optional[str] = None
+
+class PaperResponse(BaseModel):
+    id: str
+    workspace_id: str
+    title: str
+    authors: Optional[List[dict]]
+    abstract: Optional[str]
+    publication_year: Optional[int]
+    venue: Optional[str]
+    citation_count: int
+    pdf_url: Optional[str]
+    pdf_storage_url: Optional[str]
+    semantic_scholar_id: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+# ============ 思维导图相关 ============
+class MindmapNodeResponse(BaseModel):
+    id: str
+    paper_id: str
+    node_id: Optional[str]
+    level: int
+    node_type: Optional[str]
+    title: str
+    content: Optional[str]
+    tags: Optional[List[str]]
+    emoji: Optional[str]
+    bounding_box: Optional[dict]
+    page_number: Optional[int]
+    parent_node_id: Optional[str]
+    order_index: int
+    position_x: Optional[float]
+    position_y: Optional[float]
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+class ParsePDFRequest(BaseModel):
+    paper_id: str
+    pdf_url: Optional[str] = None
+
+# ============ 对话相关 ============
+class ChatRequest(BaseModel):
+    paper_id: str
+    node_id: Optional[str] = None
+    question: str
+    context: Optional[str] = None
+    conversation_type: str = "qa"
+    session_id: str
+    generate_title: bool = False
+
+class ConversationResponse(BaseModel):
+    id: str
+    paper_id: str
+    node_id: Optional[str]
+    user_id: str
+    session_id: Optional[str]
+    role: str
+    content: str
+    conversation_type: Optional[str]
+    created_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+# ============ 会话管理相关 ============
+class SessionCreate(BaseModel):
+    paper_id: str
+    node_id: Optional[str] = None
+    conversation_type: str = "qa"
+    title: Optional[str] = None
+
+class SessionUpdate(BaseModel):
+    title: str
+
+class SessionResponse(BaseModel):
+    id: str
+    paper_id: str
+    user_id: str
+    node_id: Optional[str]
+    conversation_type: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+# ============ 想法卡片相关 ============
+class IdeaCardCreate(BaseModel):
+    workspace_id: str
+    title: str
+    description: Optional[str] = None
+    methodology: Optional[str] = None
+    related_paper_ids: List[str] = []
+    novelty_score: Optional[int] = Field(None, ge=1, le=5)
+    feasibility_score: Optional[int] = Field(None, ge=1, le=5)
+    is_important: bool = False
+
+class IdeaCardResponse(BaseModel):
+    id: str
+    workspace_id: str
+    user_id: str
+    title: str
+    description: Optional[str]
+    methodology: Optional[str]
+    related_paper_ids: List[str]
+    novelty_score: Optional[int]
+    feasibility_score: Optional[int]
+    is_important: bool
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+class AIIdeaRequest(BaseModel):
+    papers: List[dict]
+    research_interest: Optional[str] = None
+
+class NoveltyCheckRequest(BaseModel):
+    idea_title: str
+    idea_description: Optional[str] = None
+
+# ============ 工作空间相关 ============
+class WorkspaceCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+class WorkspaceResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    description: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+# ============ 通用响应 ============
+class SuccessResponse(BaseModel):
+    success: bool = True
+    message: str
+    data: Optional[Any] = None
+
+class ErrorResponse(BaseModel):
+    error: dict

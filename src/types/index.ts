@@ -1,0 +1,85 @@
+export interface Workspace {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Paper {
+  id: string;
+  workspace_id: string;
+  semantic_scholar_id: string | null;
+  title: string;
+  authors: any;
+  abstract: string | null;
+  publication_info: any;
+  importance_score: number | null;
+  pdf_url: string | null;
+  created_at: string;
+}
+
+export interface MindmapNode {
+  id: string;
+  paper_id: string;
+  node_id: string | null; // LLM 生成的节点 ID
+  level: number;
+  node_type: string;
+  title: string;
+  summary: string | null;
+  content: string | null;
+  position_x: number | null;
+  position_y: number | null;
+  parent_node_id: string | null;
+  color_code: string | null;
+  bounding_box: number[] | null; // [x_min, y_min, x_max, y_max]
+  page_number: number | null;
+  tags: string[] | null; // 标签：核心、案例、实践、金句
+  emoji: string | null; // emoji 图标
+  order_index: number | null; // 排序索引
+  created_at: string;
+}
+
+export interface MindmapSummary {
+  id: string;
+  paper_id: string;
+  summary_id: string;
+  summary_text: string;
+  child_node_ids: string[];
+  created_at: string;
+}
+
+export interface MindmapArrow {
+  id: string;
+  paper_id: string;
+  arrow_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  label: string | null;
+  created_at: string;
+}
+
+export interface IdeaCard {
+  id: string;
+  workspace_id: string;
+  paper_id: string | null;
+  user_id: string;
+  title: string;
+  status: string;
+  discussion_messages: any;
+  methodology_draft: any;
+  novelty_check_results: any;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  paper_id: string;
+  node_id: string | null;
+  user_id: string;
+  messages: any;
+  created_at: string;
+  updated_at: string;
+}

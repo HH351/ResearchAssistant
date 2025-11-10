@@ -1,0 +1,403 @@
+/**
+ * FastAPI 后端API客户端
+ * 替代Supabase客户端
+ */
+
+// API基础配置
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+// API错误类
+export class APIError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+    public data?: any
+  ) {
+    super(message);
+    this.name = 'APIError';
+  }
+}
+
+// 生成随机的 userId
+function generateUserId(): string {
+  return 'user-' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+}
+
+// 获取或创建 userId
+function getOrCreateUserId(): string {
+  // 尝试从 cookie 中获取
+  const cookies = document.cookie.split(';');
+  for (const cookie of cookies) {
+    const [name, value] = cookie.trim().split('=');
+    if (name === 'userId') {
+      return decodeURIComponent(value);
+    }
+  }
+  
+  // 如果没有，在开发环境使用 0000000，生产环境生成随机 ID
+  const isDev = import.meta.env.DEV || window.location.hostname === 'localhost';
+  const newUserId = isDev ? '0000000' : generateUserId();
+  
+  // 设置 cookie，有效期 365 天
+  const expires = new Date();
+  expires.setDate(expires.getDate() + 365);
+  document.cookie = `userId=${encodeURIComponent(newUserId)}; expires=${expires.toUTCString()}; path=/; SameSite=Lax`;
+  return newUserId;
+}
+
+// 清除 userId
+export function clearUserId(): void {
+  document.cookie = 'userId=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+  localStorage.removeItem('user');
+}
+
+// 通用请求函数
+async function request<T = any>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
+  // 确保 userId 存在
+  getOrCreateUserId();
+  
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  
+  // 合并自定义headers
+  if (options.headers) {
+    Object.entries(options.headers).forEach(([key, value]) => {
+      if (typeof value === 'string') {
+        headers[key] = value;
+      }
+    });
+  }
+  
+  const url = `${API_BASE_URL}${endpoint}`;
+  const config: RequestInit = {
+    ...options,
+    headers,
+    credentials: 'include', // 包含 cookies
+  };
+  
+  try {
+    const response = await fetch(url, config);
+    
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new APIError(
+        error.detail || `请求失败: ${response.status}`,
+        response.status
+      );
+    }
+
+    // 处理空响应
+    const contentType = response.headers.get('content-type');
+    if (!contentType || !contentType.includes('application/json')) {
+      return {} as T;
+    }
+
+    return await response.json();
+  } catch (error) {
+    if (error instanceof APIError) {
+      throw error;
+    }
+    throw new APIError(
+      error instanceof Error ? error.message : '网络请求失败'
+    );
+  }
+}
+
+// HTTP方法封装
+export const api = {
+  get: <T = any>(endpoint: string) => 
+    request<T>(endpoint, { method: 'GET' }),
+  
+  post: <T = any>(endpoint: string, data?: any) =>
+    request<T>(endpoint, {
+      method: 'POST',
+      body: data ? JSON.stringify(data) : undefined,
+    }),
+  
+  put: <T = any>(endpoint: string, data?: any) =>
+    request<T>(endpoint, {
+      method: 'PUT',
+      body: data ? JSON.stringify(data) : undefined,
+    }),
+  
+  patch: <T = any>(endpoint: string, data?: any) =>
+    request<T>(endpoint, {
+      method: 'PATCH',
+      body: data ? JSON.stringify(data) : undefined,
+    }),
+  
+  delete: <T = any>(endpoint: string) =>
+    request<T>(endpoint, { method: 'DELETE' }),
+};
+
+// 类型定义
+export interface User {
+  id: string;
+  email?: string;
+  full_name?: string;
+  avatar_url?: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  description?: string;
+  user_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Paper {
+  id: string;
+  workspace_id: string;
+  title: string;
+  authors?: any[];
+  abstract?: string;
+  publication_year?: number;
+  venue?: string;
+  citation_count?: number;
+  pdf_url?: string;
+  pdf_storage_url?: string;
+  semantic_scholar_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MindmapNode {
+  id: string;
+  paper_id: string;
+  node_id?: string;
+  level: number;
+  node_type?: string;
+  title: string;
+  content?: string;
+  tags?: string[];
+  emoji?: string;
+  parent_id?: string;
+  position_x?: number;
+  position_y?: number;
+  bounding_box?: any;
+  page_number?: number;
+  created_at: string;
+}
+
+export interface Session {
+  id: string;
+  user_id: string;
+  paper_id: string;
+  title?: string;
+  conversation_type: 'qa' | 'idea';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  session_id: string;
+  paper_id: string;
+  user_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: string;
+}
+
+export interface IdeaCard {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  title: string;
+  description?: string;
+  methodology?: string;
+  related_paper_ids?: string[];
+  novelty_score?: number;
+  feasibility_score?: number;
+  is_important: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+// 认证API
+export const authAPI = {
+  // 获取当前用户
+  getMe: async (): Promise<User> => {
+    return api.get<User>('/auth/me');
+  },
+  
+  // 登出（清除 cookie）
+  logout: () => {
+    clearUserId();
+  },
+};
+
+// 工作空间API
+export const workspaceAPI = {
+  // 创建工作空间
+  create: (data: { name: string; description?: string }): Promise<Workspace> =>
+    api.post('/workspaces/', data),
+  
+  // 列出工作空间
+  list: (): Promise<Workspace[]> =>
+    api.get('/workspaces/'),
+  
+  // 获取工作空间详情
+  get: (id: string): Promise<Workspace> =>
+    api.get(`/workspaces/${id}`),
+  
+  // 更新工作空间
+  update: (id: string, data: { name?: string; description?: string }): Promise<Workspace> =>
+    api.put(`/workspaces/${id}`, data),
+  
+  // 删除工作空间
+  delete: (id: string): Promise<void> =>
+    api.delete(`/workspaces/${id}`),
+};
+
+// 论文API
+export const paperAPI = {
+  // 搜索论文
+  search: (query: string, limit = 20, offset = 0): Promise<{ data: { papers: any[] } }> =>
+    api.post('/papers/search', { query, limit, offset }),
+  
+  // 创建论文
+  create: (data: Partial<Paper>): Promise<Paper> =>
+    api.post('/papers/', data),
+  
+  // 获取论文详情
+  get: (id: string): Promise<Paper> =>
+    api.get(`/papers/${id}`),
+  
+  // 列出工作空间的论文
+  listByWorkspace: (workspaceId: string): Promise<{ data: Paper[] }> =>
+    api.get(`/papers/workspace/${workspaceId}`),
+  
+  // 删除论文
+  delete: (id: string): Promise<void> =>
+    api.delete(`/papers/${id}`),
+};
+
+// 思维导图API
+export const mindmapAPI = {
+  // 解析PDF生成思维导图
+  parse: (paperId: string, pdfUrl: string): Promise<{ message: string }> =>
+    api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl }),
+  
+  // 获取思维导图节点
+  getNodes: (paperId: string): Promise<MindmapNode[]> =>
+    api.get(`/mindmap/${paperId}/nodes`),
+  
+  // 获取思维导图总结
+  getSummaries: (paperId: string): Promise<any[]> =>
+    api.get(`/mindmap/${paperId}/summaries`),
+  
+  // 获取思维导图箭头
+  getArrows: (paperId: string): Promise<any[]> =>
+    api.get(`/mindmap/${paperId}/arrows`),
+};
+
+// 对话API
+export const chatAPI = {
+  // 发送消息（流式响应）
+  sendMessage: async (data: {
+    paper_id: string;
+    node_id?: string;
+    question: string;
+    context?: string;
+    conversation_type: 'qa' | 'idea';
+    session_id?: string;
+    generate_title?: boolean;
+  }): Promise<ReadableStream<Uint8Array>> => {
+    // 确保 userId 存在
+    getOrCreateUserId();
+    const response = await fetch(`${API_BASE_URL}/chat/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+    
+    if (!response.ok) {
+      throw new APIError('发送消息失败', response.status);
+    }
+    
+    if (!response.body) {
+      throw new APIError('响应体为空');
+    }
+    
+    return response.body;
+  },
+  
+  // 获取对话历史
+  getHistory: (sessionId: string): Promise<{ data: Conversation[] }> =>
+    api.get(`/chat/history?session_id=${sessionId}`),
+};
+
+// 会话API
+export const sessionAPI = {
+  // 创建会话
+  create: (data: {
+    paper_id: string;
+    conversation_type: 'qa' | 'idea';
+    title?: string;
+  }): Promise<Session> =>
+    api.post('/sessions/', data),
+  
+  // 列出会话
+  list: (paperId?: string, conversationType?: 'qa' | 'idea'): Promise<Session[]> => {
+    const params = new URLSearchParams();
+    if (paperId) params.append('paper_id', paperId);
+    if (conversationType) params.append('conversation_type', conversationType);
+    return api.get(`/sessions/?${params.toString()}`);
+  },
+  
+  // 更新会话
+  update: (id: string, data: { title: string }): Promise<Session> =>
+    api.patch(`/sessions/${id}`, data),
+  
+  // 删除会话
+  delete: (id: string): Promise<void> =>
+    api.delete(`/sessions/${id}`),
+};
+
+// 想法API
+export const ideaAPI = {
+  // 生成想法
+  generate: (data: {
+    papers: any[];
+    research_interest?: string;
+  }): Promise<{ data: { ideas: any[] } }> =>
+    api.post('/ideas/generate', data),
+  
+  // 新颖性检查
+  checkNovelty: (data: {
+    idea_title: string;
+    idea_description: string;
+  }): Promise<{ data: any }> =>
+    api.post('/ideas/novelty-check', data),
+  
+  // 创建想法卡片
+  createCard: (data: Partial<IdeaCard>): Promise<IdeaCard> =>
+    api.post('/ideas/cards', data),
+  
+  // 列出想法卡片
+  listCards: (workspaceId: string): Promise<IdeaCard[]> =>
+    api.get(`/ideas/cards?workspace_id=${workspaceId}`),
+  
+  // 删除想法卡片
+  deleteCard: (id: string): Promise<void> =>
+    api.delete(`/ideas/cards/${id}`),
+};
+
+export default api;

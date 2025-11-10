@@ -1,0 +1,211 @@
+from sqlalchemy import Column, String, Integer, Text, DateTime, Boolean, ForeignKey, JSON, Float, CheckConstraint
+from sqlalchemy.orm import relationship
+from sqlalchemy.sql import func
+from database import Base
+import uuid
+
+def generate_uuid():
+    return str(uuid.uuid4())
+
+class User(Base):
+    __tablename__ = "users"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(255), unique=True, nullable=False, index=True)
+    email = Column(String(255), unique=True, nullable=True, index=True)
+    hashed_password = Column(String(255), nullable=True)
+    full_name = Column(String(255))
+    avatar_url = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    
+    # 关系
+    workspaces = relationship("Workspace", back_populates="user", cascade="all, delete-orphan")
+    user_settings = relationship("UserSettings", back_populates="user", uselist=False, cascade="all, delete-orphan")
+    sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
+    conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    idea_cards = relationship("IdeaCard", back_populates="user", cascade="all, delete-orphan")
+
+
+class UserSettings(Base):
+    __tablename__ = "user_settings"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
+    llm_api_key = Column(Text)
+    semantic_scholar_api_key = Column(Text)
+    default_mindmap_layout = Column(String(50), default="horizontal")
+    ai_language_preference = Column(String(10), default="zh")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    
+    # 关系
+    user = relationship("User", back_populates="user_settings")
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    
+    # 关系
+    user = relationship("User", back_populates="workspaces")
+    papers = relationship("Paper", back_populates="workspace", cascade="all, delete-orphan")
+    idea_cards = relationship("IdeaCard", back_populates="workspace", cascade="all, delete-orphan")
+
+
+class Paper(Base):
+    __tablename__ = "papers"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(Text, nullable=False)
+    authors = Column(JSON)
+    abstract = Column(Text)
+    publication_year = Column(Integer)
+    venue = Column(String(255))
+    citation_count = Column(Integer, default=0)
+    pdf_url = Column(Text)
+    pdf_storage_url = Column(Text)
+    semantic_scholar_id = Column(String(255), index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    
+    # 关系
+    workspace = relationship("Workspace", back_populates="papers")
+    mindmap_nodes = relationship("MindmapNode", back_populates="paper", cascade="all, delete-orphan")
+    sessions = relationship("Session", back_populates="paper", cascade="all, delete-orphan")
+    conversations = relationship("Conversation", back_populates="paper", cascade="all, delete-orphan")
+    mindmap_summaries = relationship("MindmapSummary", back_populates="paper", cascade="all, delete-orphan")
+    mindmap_arrows = relationship("MindmapArrow", back_populates="paper", cascade="all, delete-orphan")
+
+
+class MindmapNode(Base):
+    __tablename__ = "mindmap_nodes"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    node_id = Column(String(50))  # LLM生成的节点ID
+    level = Column(Integer, nullable=False)
+    node_type = Column(String(50))  # root, main, sub
+    title = Column(String(500), nullable=False)
+    content = Column(Text)
+    tags = Column(JSON)
+    emoji = Column(String(10))
+    bounding_box = Column(JSON)
+    page_number = Column(Integer)
+    parent_node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="CASCADE"), index=True)
+    order_index = Column(Integer, default=0)
+    position_x = Column(Float)
+    position_y = Column(Float)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    # 关系
+    paper = relationship("Paper", back_populates="mindmap_nodes")
+    parent = relationship("MindmapNode", remote_side=[id], backref="children")
+    conversations = relationship("Conversation", back_populates="node", cascade="all, delete-orphan")
+    sessions = relationship("Session", back_populates="node")
+
+
+class MindmapSummary(Base):
+    __tablename__ = "mindmap_summaries"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    summary_id = Column(String(50))
+    label = Column(Text, nullable=False)
+    parent_node_id = Column(String(50))  # 使用LLM生成的node_id
+    start_index = Column(Integer)
+    end_index = Column(Integer)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    # 关系
+    paper = relationship("Paper", back_populates="mindmap_summaries")
+
+
+class MindmapArrow(Base):
+    __tablename__ = "mindmap_arrows"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    arrow_id = Column(String(50))
+    label = Column(String(255))
+    from_node_id = Column(String(50))  # 使用LLM生成的node_id
+    to_node_id = Column(String(50))
+    delta1 = Column(JSON)
+    delta2 = Column(JSON)
+    bidirectional = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    # 关系
+    paper = relationship("Paper", back_populates="mindmap_arrows")
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="SET NULL"))
+    conversation_type = Column(String(50), nullable=False, default="qa", index=True)
+    title = Column(String(500), nullable=False, default="新会话")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), index=True)
+    
+    # 关系
+    paper = relationship("Paper", back_populates="sessions")
+    user = relationship("User", back_populates="sessions")
+    node = relationship("MindmapNode", back_populates="sessions")
+    conversations = relationship("Conversation", back_populates="session", cascade="all, delete-orphan")
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="CASCADE"))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(String(36), ForeignKey("sessions.id", ondelete="CASCADE"), index=True)
+    role = Column(String(50), nullable=False)  # user, assistant
+    content = Column(Text, nullable=False)
+    conversation_type = Column(String(50))
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    
+    # 关系
+    paper = relationship("Paper", back_populates="conversations")
+    node = relationship("MindmapNode", back_populates="conversations")
+    user = relationship("User", back_populates="conversations")
+    session = relationship("Session", back_populates="conversations")
+
+
+class IdeaCard(Base):
+    __tablename__ = "idea_cards"
+    
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(Text, nullable=False)
+    description = Column(Text)
+    methodology = Column(Text)
+    related_paper_ids = Column(JSON, default=list)
+    novelty_score = Column(Integer)
+    feasibility_score = Column(Integer)
+    is_important = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    
+    __table_args__ = (
+        CheckConstraint('novelty_score >= 1 AND novelty_score <= 5', name='check_novelty_score'),
+        CheckConstraint('feasibility_score >= 1 AND feasibility_score <= 5', name='check_feasibility_score'),
+    )
+    
+    # 关系
+    workspace = relationship("Workspace", back_populates="idea_cards")
+    user = relationship("User", back_populates="idea_cards")
