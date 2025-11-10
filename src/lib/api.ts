@@ -4,7 +4,7 @@
  */
 
 // API基础配置
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8006';
 
 // API错误类
 export class APIError extends Error {

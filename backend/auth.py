@@ -63,12 +63,12 @@ async def get_current_user(
     
     # 查找用户
     user = db.query(User).filter(User.user_id == user_id).first()
-    
-    # 如果用户不存在,返回错误
+
+    # 如果用户不存在,自动创建新用户 (使用 cookie 中的 userId 作为 user_id)
     if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="用户不存在",
-        )
-    
+        user = User(user_id=user_id)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
     return user

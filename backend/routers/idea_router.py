@@ -150,7 +150,7 @@ async def create_idea_card(
     db.refresh(new_idea)
     return new_idea
 
-@router.get("/workspace/{workspace_id}", response_model=List[IdeaCardResponse])
+@router.get("/cards", response_model=List[IdeaCardResponse])
 async def get_workspace_ideas(
     workspace_id: str,
     current_user: User = Depends(get_current_user),
