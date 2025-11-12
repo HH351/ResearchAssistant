@@ -26,3 +26,15 @@ dist-ssr
 /backend/routers/__pycache__
 MIGRATION_PROGRESS.md
 /backend/__pycache__
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Upload directory
+/backend/uploads/
+
+# Temporary scripts
+clear_*.sql
+clear_*.py
