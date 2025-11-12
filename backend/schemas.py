@@ -55,10 +55,20 @@ class PaperResponse(BaseModel):
     citation_count: int
     pdf_url: Optional[str]
     pdf_storage_url: Optional[str]
+    effective_pdf_url: Optional[str]  # 有效的PDF URL: 优先pdf_url, 否则从pdf_storage_url构造
     semantic_scholar_id: Optional[str]
     created_at: datetime
     updated_at: datetime
-    
+
+    class Config:
+        from_attributes = True
+
+class PaperUploadResponse(BaseModel):
+    uploaded_count: int
+    failed_count: int
+    papers: List[PaperResponse]
+    errors: List[dict]
+
     class Config:
         from_attributes = True
 

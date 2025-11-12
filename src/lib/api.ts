@@ -58,11 +58,14 @@ async function request<T = any>(
 ): Promise<T> {
   // 确保 userId 存在
   getOrCreateUserId();
-  
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  
+
+  const headers: Record<string, string> = {};
+
+  // 如果是FormData，不设置Content-Type，让浏览器自动处理（包含boundary）
+  if (!(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+
   // 合并自定义headers
   if (options.headers) {
     Object.entries(options.headers).forEach(([key, value]) => {
@@ -71,17 +74,17 @@ async function request<T = any>(
       }
     });
   }
-  
+
   const url = `${API_BASE_URL}${endpoint}`;
   const config: RequestInit = {
     ...options,
     headers,
     credentials: 'include', // 包含 cookies
   };
-  
+
   try {
     const response = await fetch(url, config);
-    
+
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       throw new APIError(
@@ -109,27 +112,27 @@ async function request<T = any>(
 
 // HTTP方法封装
 export const api = {
-  get: <T = any>(endpoint: string) => 
+  get: <T = any>(endpoint: string) =>
     request<T>(endpoint, { method: 'GET' }),
-  
+
   post: <T = any>(endpoint: string, data?: any) =>
     request<T>(endpoint, {
       method: 'POST',
-      body: data ? JSON.stringify(data) : undefined,
+      body: data instanceof FormData ? data : (data ? JSON.stringify(data) : undefined),
     }),
-  
+
   put: <T = any>(endpoint: string, data?: any) =>
     request<T>(endpoint, {
       method: 'PUT',
-      body: data ? JSON.stringify(data) : undefined,
+      body: data instanceof FormData ? data : (data ? JSON.stringify(data) : undefined),
     }),
-  
+
   patch: <T = any>(endpoint: string, data?: any) =>
     request<T>(endpoint, {
       method: 'PATCH',
-      body: data ? JSON.stringify(data) : undefined,
+      body: data instanceof FormData ? data : (data ? JSON.stringify(data) : undefined),
     }),
-  
+
   delete: <T = any>(endpoint: string) =>
     request<T>(endpoint, { method: 'DELETE' }),
 };
@@ -284,22 +287,67 @@ export const paperAPI = {
   // 删除论文
   delete: (id: string): Promise<void> =>
     api.delete(`/papers/${id}`),
+
+  // 上传论文PDF文件
+  upload: (workspaceId: string, files: File[]): Promise<{
+    uploaded_count: number;
+    failed_count: number;
+    papers: Paper[];
+    errors: Array<{filename: string; error: string}>;
+  }> => {
+    const formData = new FormData();
+    formData.append('workspace_id', workspaceId);
+    files.forEach(file => formData.append('files', file));
+
+    return api.post('/papers/upload', formData, {
+      headers: {
+        // 不要设置 Content-Type，让浏览器自动设置（包含boundary）
+      },
+    });
+  },
 };
 
 // 思维导图API
 export const mindmapAPI = {
-  // 解析PDF生成思维导图
-  parse: (paperId: string, pdfUrl: string): Promise<{ message: string }> =>
+  // 解析PDF生成思维导图（异步模式，立即返回task_id）
+  parse: (paperId: string, pdfUrl: string): Promise<{
+    data: {
+      task_id: string;
+      status: string;
+      message: string;
+    }
+  }> =>
     api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl }),
-  
+
+  // 查询思维导图生成进度
+  getProgress: (taskId: string): Promise<{
+    data: {
+      task_id: string;
+      status: 'pending' | 'processing' | 'completed' | 'failed';
+      progress: number;
+      message: string;
+    }
+  }> =>
+    api.get(`/mindmap/progress/${taskId}`),
+
+  // 完成思维导图生成，保存结果到数据库
+  complete: (taskId: string, paperId: string): Promise<{
+    data: {
+      success: boolean;
+      message: string;
+      nodeCount: number;
+    }
+  }> =>
+    api.post(`/mindmap/complete/${taskId}?paper_id=${paperId}`),
+
   // 获取思维导图节点
   getNodes: (paperId: string): Promise<MindmapNode[]> =>
     api.get(`/mindmap/${paperId}/nodes`),
-  
+
   // 获取思维导图总结
   getSummaries: (paperId: string): Promise<any[]> =>
     api.get(`/mindmap/${paperId}/summaries`),
-  
+
   // 获取思维导图箭头
   getArrows: (paperId: string): Promise<any[]> =>
     api.get(`/mindmap/${paperId}/arrows`),

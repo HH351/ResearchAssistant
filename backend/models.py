@@ -70,8 +70,9 @@ class Paper(Base):
     publication_year = Column(Integer)
     venue = Column(String(255))
     citation_count = Column(Integer, default=0)
-    pdf_url = Column(Text)
-    pdf_storage_url = Column(Text)
+    pdf_url = Column(Text)  # 在线PDF的URL（如 arxiv.org/pdf/...）
+    pdf_storage_url = Column(Text)  # API endpoint路径（如 /papers/xxx/pdf）
+    pdf_file_path = Column(Text)  # 实际文件系统的绝对路径（如 /mnt/data/uploads/file.pdf）
     semantic_scholar_id = Column(String(255), index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

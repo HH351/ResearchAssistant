@@ -17,7 +17,13 @@ export interface Paper {
   publication_info: any;
   importance_score: number | null;
   pdf_url: string | null;
+  pdf_storage_url: string | null;
+  effective_pdf_url: string | null;  // 有效的PDF URL: 优先pdf_url, 否则从pdf_storage_url构造
+  citation_count: number;
+  publication_year: number | null;
+  venue: string | null;
   created_at: string;
+  updated_at: string;
 }
 
 export interface MindmapNode {
@@ -57,6 +63,9 @@ export interface MindmapArrow {
   from_node_id: string;
   to_node_id: string;
   label: string | null;
+  delta1?: { x: number; y: number } | null;
+  delta2?: { x: number; y: number } | null;
+  bidirectional?: boolean | null;
   created_at: string;
 }
 

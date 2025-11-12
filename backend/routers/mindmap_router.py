@@ -1,187 +1,85 @@
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-import httpx
-import asyncio
-import json
 import sys
 sys.path.append('..')
 from database import get_db
 from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow
 from schemas import ParsePDFRequest, MindmapNodeResponse
 from auth import get_current_user
-from config import settings
-from typing import List, Dict, Any
+from dependencies import get_mind_service
+from services.ai_service_client import AIServiceError
+from services.mind_service import MindService
+from typing import List, Dict
+from urllib.parse import urlparse
 
 router = APIRouter(prefix="/mindmap", tags=["思维导图"])
 
-# 生成思维导图提示词
-def get_mindmap_prompt(raw_nodes: List[Dict]) -> str:
-    chapters_content = "\n".join([
-        f"### 章节 {idx + 1}\n标题：{node['title']}\n内容：{node['content'][:500]}{'...' if len(node['content']) > 500 else ''}"
-        for idx, node in enumerate(raw_nodes)
-    ])
-    
-    return f"""你是一个专业的学术论文思维导图生成助手。
 
-## 输入数据
-以下是从 PDF 论文中提取的章节内容：
+def is_http_url(url: str) -> bool:
+    """
+    检查字符串是否为 HTTP/HTTPS URL。
 
-{chapters_content}
+    Args:
+        url: 要检查的 URL 字符串
 
-## 数据结构
-```typescript
-interface NodeObj {{
-  topic: string;       // 节点标题
-  id: string;          // 节点ID（使用递增数字，从1开始）
-  tags?: string[];     // 标签数组：['核心', '案例', '实践', '金句']
-  emoji?: string;      // 表达节点内涵的 emoji
-  children?: NodeObj[];  // 子节点
-}}
+    Returns:
+        True 如果是 HTTP/HTTPS URL，False 否则
+    """
+    if not url:
+        return False
+    parsed = urlparse(url)
+    return bool(parsed.scheme and parsed.netloc and parsed.scheme in ['http', 'https'])
 
-interface Summary {{
-  id: string;          // 总结ID
-  label: string;       // 总结文本
-  parent: string;      // 父节点ID
-  start: number;       // 起始子节点索引
-  end: number;         // 结束子节点索引
-}}
-```
 
-## 输出格式
-请严格按照以下 JSON 格式回复（不要添加任何其他文字）：
-```json
-{{
-  "nodeData": {{
-    "topic": "论文标题",
-    "id": "1",
-    "emoji": "📄",
-    "children": [...]
-  }},
-  "summaries": [...]
-}}
-```
+def is_file_path(path: str) -> bool:
+    """
+    检查字符串是否为文件系统路径。
 
-## 生成规则
-1. **层级优化**：不要一味使用兄弟节点，适当应用父子级别的分层（最多3层）
-2. **标签分类**：为关键节点添加标签
-   - '核心'：核心概念、主要理论
-   - '案例'：实验、案例研究
-   - '实践'：方法、技术、实践应用
-   - '金句'：重要结论、关键发现
-3. **总结节点**：适当添加 Summary，总结多个同父节点的子节点（不要过多）
-4. **Emoji**：为重要节点添加表达其内涵的 emoji（不要过多）
-5. **金句提取**：在适当位置添加标记为'金句'的节点，记录论文中的关键结论
-6. **ID规则**：使用递增数字作为节点ID（1, 2, 3...）
-7. **JSON格式**：确保输出是有效的JSON，不要返回任何JSON以外的内容
-8. **跳过无关内容**：如果检测到致谢、目录、参考文献等，可以省略或简化
+    Args:
+        path: 要检查的路径字符串
 
-请为这篇学术论文生成结构化的思维导图。"""
+    Returns:
+        True 如果是文件路径（以 '/' 开头或者是本地文件路径），False 否则
+    """
+    if not path:
+        return False
+    # 以 '/' 开头，或者是相对路径（如 'uploads/paper.pdf'）
+    return path.startswith('/') or '/' in path or path.startswith('.') or '\\' in path
 
-# 生成箭头提示词
-def get_arrow_prompt(node_data: Dict) -> str:
-    return f"""你需要为已有的思维导图添加箭头连接，以显示不同节点之间的关联关系。
+# 节点ID计数器（用于生成简短的唯一ID）
+_node_counter = 0
 
-## 思维导图数据
-{json.dumps(node_data, ensure_ascii=False, indent=2)}
+def _generate_node_id() -> str:
+    """生成简短的唯一节点ID"""
+    global _node_counter
+    _node_counter += 1
+    return f"node_{_node_counter}"
 
-## 数据结构
-```typescript
-interface Arrow {{
-  id: string;
-  label: string;      // 关系说明
-  from: string;       // 起始节点ID
-  to: string;         // 目标节点ID
-  delta1?: {{ x: number; y: number }};  // 默认 {{x: 50, y: 50}}
-  delta2?: {{ x: number; y: number }};  // 默认 {{x: 50, y: 50}}
-  bidirectional?: boolean;  // 是否双向
-}}
-```
-
-## 输出格式
-```json
-{{
-  "arrows": [
-    {{
-      "id": "arrow1",
-      "label": "关系说明",
-      "from": "起始节点ID",
-      "to": "目标节点ID",
-      "delta1": {{ "x": 50, "y": 50 }},
-      "delta2": {{ "x": 50, "y": 50 }},
-      "bidirectional": false
-    }}
-  ]
-}}
-```
-
-## 生成规则
-1. **直接的父子关系不需要使用 Arrow 链接**
-2. **只添加 6 条以下 Arrow**，对最关键的节点关系进行链接
-3. **label 应该简洁说明两个节点的关系**（如"基于"、"应用于"、"验证"等）
-4. 确保JSON格式正确，不要返回任何JSON以外的内容
-
-请为这个思维导图添加关键的箭头连接。"""
-
-# 调用LLM API
-async def call_llm(prompt: str) -> str:
-    """调用LLM API"""
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        response = await client.post(
-            f"{settings.LLM_API_BASE_URL}/chat/completions",
-            headers={
-                'Authorization': f'Bearer {settings.LLM_API_KEY}',
-                'Content-Type': 'application/json',
-            },
-            json={
-                'model': settings.LLM_MODEL,
-                'messages': [
-                    {
-                        'role': 'system',
-                        'content': '你是一个专业的学术论文分析助手，擅长生成结构化的思维导图。请严格按照JSON格式输出，不要添加任何解释性文字。'
-                    },
-                    {
-                        'role': 'user',
-                        'content': prompt
-                    }
-                ],
-                'temperature': 0.7,
-                'response_format': {'type': 'json_object'}
-            }
-        )
-        
-        if response.status_code != 200:
-            raise Exception(f"LLM API调用失败: {response.status_code} - {response.text}")
-        
-        result = response.json()
-        return result['choices'][0]['message']['content']
-
-# 解析JSON
-def parse_json(text: str) -> Any:
-    """解析JSON（处理代码块）"""
-    cleaned = text.strip()
-    if cleaned.startswith('```json'):
-        cleaned = cleaned.replace('```json', '', 1).replace('```', '', 1)
-    elif cleaned.startswith('```'):
-        cleaned = cleaned.replace('```', '', 1).replace('```', '', 1)
-    return json.loads(cleaned.strip())
+# 转换Mind API节点格式到内部格式
+def transform_mind_api_node(api_node: Dict, level: int) -> Dict:
+    """将Mind API节点格式转换为内部格式"""
+    return {
+        'id': _generate_node_id(),  # Generate short unique ID instead of using label
+        'topic': api_node.get('label', ''),
+        'content': api_node.get('sourceText', api_node.get('label', '')),
+        'bounding_box': api_node.get('bbox', {}),
+        'page_number': api_node.get('pages', [])[0] if api_node.get('pages') else None,
+        'tags': None,  # Mind API doesn't provide tags
+        'emoji': None, # Mind API doesn't provide emoji
+        'children': [transform_mind_api_node(child, level + 1) for child in api_node.get('children', [])]
+    }
 
 # 递归处理节点树并存储
 async def process_nodes(
     db: Session,
     paper_id: str,
     node: Dict,
-    raw_nodes: List[Dict],
     node_id_map: Dict[str, str],
     parent_db_id: str = None,
     level: int = 1,
     order_index: int = 0
 ):
     """递归处理节点树并存储"""
-    # 简单匹配：使用第一个原始节点的内容
-    matched_content = raw_nodes[0]['content'] if raw_nodes else node['topic']
-    matched_bbox = raw_nodes[0].get('bounding_box') if raw_nodes else None
-    matched_page = raw_nodes[0].get('page_number') if raw_nodes else None
-    
     # 存储节点
     new_node = MindmapNode(
         paper_id=paper_id,
@@ -189,36 +87,47 @@ async def process_nodes(
         level=level,
         node_type='root' if level == 1 else 'main' if level == 2 else 'sub',
         title=node['topic'],
-        content=matched_content,
+        content=node.get('content', node['topic']),
         tags=node.get('tags'),
         emoji=node.get('emoji'),
-        bounding_box=matched_bbox,
-        page_number=matched_page,
+        bounding_box=node.get('bounding_box'),
+        page_number=node.get('page_number'),
         parent_node_id=parent_db_id,
         order_index=order_index
     )
     db.add(new_node)
     db.flush()
-    
+
     # 保存映射
     node_id_map[node['id']] = new_node.id
-    
+
     # 递归处理子节点
     if node.get('children'):
         for i, child in enumerate(node['children']):
             await process_nodes(
-                db, paper_id, child, raw_nodes, node_id_map,
+                db, paper_id, child, node_id_map,
                 new_node.id, level + 1, i
             )
 
 @router.post("/parse")
 async def parse_pdf_to_mindmap(
     request: ParsePDFRequest,
-    background_tasks: BackgroundTasks,
+    mind_service: MindService = Depends(get_mind_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """解析PDF生成思维导图"""
+    """
+    解析PDF生成思维导图（调用Mind API服务）- 异步模式
+
+    提交任务后立即返回task_id，前端需要轮询 /mindmap/progress/{task_id} 查询进度
+
+    支持两种PDF来源：
+    1. HTTP/HTTPS URL - 在线PDF文件，直接使用URL提交
+    2. 文件系统路径 - 本地PDF文件，通过文件上传方式
+
+    不支持：相对API endpoint路径（如 /papers/xxx/pdf），
+    因为这些endpoint可能需要认证，Mind API无法访问
+    """
     try:
         # 获取论文信息
         paper = db.query(Paper).filter(Paper.id == request.paper_id).first()
@@ -227,44 +136,167 @@ async def parse_pdf_to_mindmap(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="论文不存在"
             )
-        
-        pdf_url = request.pdf_url or paper.pdf_storage_url or paper.pdf_url
-        if not pdf_url:
+
+        # Use pdf_file_path (absolute file path) for Mind API
+        # pdf_file_path stores the full absolute path like /home/user/project/uploads/file.pdf
+        pdf_source = paper.pdf_file_path
+
+        if not pdf_source:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="论文没有可用的PDF链接"
+                detail="PDF file path not available. Please ensure pdf_file_path is set in the database."
             )
-        
-        # 简化方案：直接使用论文标题和摘要作为原始内容
-        raw_nodes = [{
-            'title': paper.title,
-            'content': paper.abstract or '论文内容',
-            'bounding_box': [0, 0, 100, 100],
-            'page_number': 1
-        }]
-        
-        # 调用LLM生成思维导图
-        mindmap_prompt = get_mindmap_prompt(raw_nodes)
-        llm_response = await call_llm(mindmap_prompt)
-        mindmap_data = parse_json(llm_response)
-        
+
+        # Determine PDF source type and use appropriate Mind API method
+        if is_http_url(pdf_source):
+            # HTTP/HTTPS URL - use submit_pdf_url (e.g., https://arxiv.org/pdf/...)
+            task_info = await mind_service.submit_pdf_url(pdf_source)
+        elif is_file_path(pdf_source):
+            # File system path - use upload_pdf_file (e.g., /home/user/project/uploads/file.pdf)
+            task_info = await mind_service.upload_pdf_file(pdf_source)
+        else:
+            # Unsupported format
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"PDF source must be either an HTTP/HTTPS URL or a file path. Got: {pdf_source}"
+            )
+
+        task_id = task_info.get('task_id')
+        if not task_id:
+            raise Exception('Mind API did not return a task_id')
+
+        # 立即返回task_id，不等待完成
+        return {
+            'data': {
+                'task_id': task_id,
+                'status': 'pending',
+                'message': '思维导图生成任务已提交，请轮询进度'
+            }
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"提交思维导图生成任务失败: {str(e)}"
+        )
+
+
+@router.get("/progress/{task_id}")
+async def get_mindmap_progress(
+    task_id: str,
+    mind_service: MindService = Depends(get_mind_service),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    查询思维导图生成进度
+
+    返回格式：
+    {
+        "data": {
+            "task_id": "xxx",
+            "status": "pending" | "processing" | "completed" | "failed",
+            "progress": 0-100,
+            "message": "状态描述"
+        }
+    }
+    """
+    try:
+        # 查询Mind API的任务状态
+        task_status = await mind_service.get_task_status(task_id, detail=False)
+
+        # 转换Mind API状态格式到统一格式
+        status_value = task_status.get('status', 'unknown')
+
+        # 根据状态计算进度
+        progress = 0
+        if status_value == 'pending':
+            progress = 10
+        elif status_value == 'processing':
+            progress = 50
+        elif status_value == 'completed':
+            progress = 100
+        elif status_value == 'failed':
+            progress = 0
+
+        return {
+            'data': {
+                'task_id': task_id,
+                'status': status_value,
+                'progress': progress,
+                'message': task_status.get('message', '')
+            }
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"查询进度失败: {str(e)}"
+        )
+
+
+@router.post("/complete/{task_id}")
+async def complete_mindmap_generation(
+    task_id: str,
+    paper_id: str,
+    mind_service: MindService = Depends(get_mind_service),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    完成思维导图生成，保存结果到数据库
+
+    当前端轮询发现任务完成后，调用此接口保存结果
+    """
+    try:
+        # 获取论文信息
+        paper = db.query(Paper).filter(Paper.id == paper_id).first()
+        if not paper:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="论文不存在"
+            )
+
+        # 获取任务结果（详细信息）
+        try:
+            result = await mind_service.get_task_status(task_id, detail=True)
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"获取任务结果失败: {str(e)}"
+            )
+
+        # Transform Mind API response to internal format
+        mindmap_data = mind_service.transform_mindmap_response(result)
+
         if not mindmap_data.get('nodeData'):
-            raise Exception('LLM未返回有效的思维导图数据')
-        
+            raise Exception('Mind API did not return valid mindmap data')
+
+        # Transform Mind API node format to internal format
+        # Mind API returns nodes with 'label', 'children', etc.
+        # Internal format expects 'id', 'topic', 'children', etc.
+
+        # Reset node counter for this paper to ensure consistent IDs
+        global _node_counter
+        _node_counter = 0
+
+        transformed_node = transform_mind_api_node(mindmap_data['nodeData'], 1)
+
         # 删除旧数据
-        db.query(MindmapNode).filter(MindmapNode.paper_id == request.paper_id).delete()
-        db.query(MindmapSummary).filter(MindmapSummary.paper_id == request.paper_id).delete()
-        db.query(MindmapArrow).filter(MindmapArrow.paper_id == request.paper_id).delete()
-        
+        db.query(MindmapNode).filter(MindmapNode.paper_id == paper_id).delete()
+        db.query(MindmapSummary).filter(MindmapSummary.paper_id == paper_id).delete()
+        db.query(MindmapArrow).filter(MindmapArrow.paper_id == paper_id).delete()
+
         # 存储节点
         node_id_map = {}
-        await process_nodes(db, request.paper_id, mindmap_data['nodeData'], raw_nodes, node_id_map)
-        
+        await process_nodes(db, paper_id, transformed_node, node_id_map)
+
         # 存储总结节点
         if mindmap_data.get('summaries'):
             for summary in mindmap_data['summaries']:
                 new_summary = MindmapSummary(
-                    paper_id=request.paper_id,
+                    paper_id=paper_id,
                     summary_id=summary['id'],
                     label=summary['label'],
                     parent_node_id=summary['parent'],
@@ -272,44 +304,70 @@ async def parse_pdf_to_mindmap(
                     end_index=summary['end']
                 )
                 db.add(new_summary)
-        
-        # 生成箭头连接
-        try:
-            arrow_prompt = get_arrow_prompt(mindmap_data['nodeData'])
-            arrow_response = await call_llm(arrow_prompt)
-            arrow_data = parse_json(arrow_response)
-            
-            if arrow_data.get('arrows'):
-                for arrow in arrow_data['arrows']:
-                    new_arrow = MindmapArrow(
-                        paper_id=request.paper_id,
-                        arrow_id=arrow['id'],
-                        label=arrow['label'],
-                        from_node_id=arrow['from'],
-                        to_node_id=arrow['to'],
-                        delta1=arrow.get('delta1', {'x': 50, 'y': 50}),
-                        delta2=arrow.get('delta2', {'x': 50, 'y': 50}),
-                        bidirectional=arrow.get('bidirectional', False)
-                    )
-                    db.add(new_arrow)
-        except Exception as e:
-            print(f"生成箭头失败（非致命错误）: {e}")
-        
+
+        # 存储箭头连接（如果外部服务提供）
+        if mindmap_data.get('arrows'):
+            for arrow in mindmap_data['arrows']:
+                new_arrow = MindmapArrow(
+                    paper_id=paper_id,
+                    arrow_id=arrow['id'],
+                    label=arrow['label'],
+                    from_node_id=arrow['from'],
+                    to_node_id=arrow['to'],
+                    delta1=arrow.get('delta1', {'x': 50, 'y': 50}),
+                    delta2=arrow.get('delta2', {'x': 50, 'y': 50}),
+                    bidirectional=arrow.get('bidirectional', False)
+                )
+                db.add(new_arrow)
+
+        # 从父子关系自动生成箭头（补充Mind API未提供的arrows）
+        # 查询所有有父节点的节点
+        nodes_with_parent = db.query(MindmapNode).filter(
+            MindmapNode.paper_id == paper_id,
+            MindmapNode.parent_node_id.isnot(None)
+        ).all()
+
+        # 为每个父子关系创建箭头
+        arrow_counter = 1
+        for node in nodes_with_parent:
+            # 获取父节点的node_id
+            parent_node = db.query(MindmapNode).filter(
+                MindmapNode.id == node.parent_node_id
+            ).first()
+
+            if parent_node and parent_node.node_id:
+                arrow_id = f"arrow_{arrow_counter}"
+                new_arrow = MindmapArrow(
+                    paper_id=paper_id,
+                    arrow_id=arrow_id,
+                    label=None,  # 层级关系箭头不需要标签
+                    from_node_id=parent_node.node_id,
+                    to_node_id=node.node_id,
+                    delta1=None,
+                    delta2=None,
+                    bidirectional=False
+                )
+                db.add(new_arrow)
+                arrow_counter += 1
+
         db.commit()
-        
+
         return {
             'data': {
                 'success': True,
-                'message': '思维导图生成成功',
-                'nodeCount': len(raw_nodes)
+                'message': '思维导图保存成功',
+                'nodeCount': len(mindmap_data.get('nodeData', {}).get('children', []))
             }
         }
-        
+
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"思维导图生成失败: {str(e)}"
+            detail=f"保存思维导图失败: {str(e)}"
         )
 
 @router.get("/{paper_id}/nodes", response_model=List[MindmapNodeResponse])

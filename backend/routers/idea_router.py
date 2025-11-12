@@ -1,63 +1,82 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-import httpx
+import logging
 import sys
 sys.path.append('..')
 from database import get_db
-from models import User, IdeaCard
+from models import User, Paper, IdeaCard
 from schemas import AIIdeaRequest, NoveltyCheckRequest, IdeaCardCreate, IdeaCardResponse
 from auth import get_current_user
 from config import settings
+from dependencies import get_idea_service, get_search_service
+from services.ai_service_client import AIServiceError, ServiceTimeoutError
+from services.idea_service import IdeaService
+from services.search_service import SearchService
 from typing import List
 
 router = APIRouter(prefix="/ideas", tags=["研究想法"])
 
+logger = logging.getLogger(__name__)
+
 @router.post("/generate")
 async def generate_ai_ideas(
     request: AIIdeaRequest,
+    idea_service: IdeaService = Depends(get_idea_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """AI协同生成研究想法"""
+    """AI协同生成研究想法（使用mock数据）"""
     try:
+        # 验证输入
         if not request.papers or len(request.papers) == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="请至少选择一篇论文作为基础"
             )
-        
-        # 这里返回示例数据，实际部署中可以调用LLM API生成
-        ideas = [
-            {
-                'title': '基于多模态学习的论文理解系统',
-                'description': '结合视觉和文本信息，使用多模态Transformer架构，提升对论文图表和公式的理解能力。',
-                'methodology': '1. 使用LayoutLM提取文档结构\n2. 融合图像编码器处理图表\n3. 设计跨模态注意力机制',
-                'novelty_score': 4,
-                'feasibility_score': 3
-            },
-            {
-                'title': '层级化知识图谱构建方法',
-                'description': '从论文中自动提取实体和关系，构建多层级的知识图谱，支持从宏观到微观的知识导航。',
-                'methodology': '1. 使用NER识别专业术语\n2. 应用关系抽取算法\n3. 构建层级化图结构',
-                'novelty_score': 3,
-                'feasibility_score': 4
-            },
-            {
-                'title': '个性化论文推荐系统',
-                'description': '基于用户阅读历史和研究兴趣，使用协同过滤和内容分析相结合的方法，推荐相关论文。',
-                'methodology': '1. 构建用户-论文交互矩阵\n2. 使用BERT编码论文语义\n3. 设计混合推荐算法',
-                'novelty_score': 2,
-                'feasibility_score': 5
-            }
-        ]
-        
+
+        # 限制最大论文数量（避免token限制）
+        max_papers = 10
+        if len(request.papers) > max_papers:
+            logger.info(f"Truncating paper list from {len(request.papers)} to {max_papers}")
+            request.papers = request.papers[:max_papers]
+
+        # 验证论文ID存在
+        valid_papers = []
+        for paper_id in request.papers:
+            paper = db.query(Paper).filter(Paper.id == paper_id).first()
+            if paper:
+                valid_papers.append({
+                    'paper_id': paper.id,
+                    'title': paper.title,
+                    'abstract': paper.abstract or ''
+                })
+            else:
+                logger.info(f"Paper {paper_id} not found, skipping")
+
+        if len(valid_papers) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="未找到有效的论文"
+            )
+
+        # 使用 IdeaService 生成想法（当前为mock数据）
+        ideas = await idea_service.generate_research_ideas(
+            papers=valid_papers,
+            research_interests=request.research_interests or ""
+        )
+
         return {
             'data': {
                 'ideas': ideas,
                 'message': '这是示例Idea。实际部署中，此处会调用LLM API根据您选择的论文和研究兴趣生成定制化的研究想法。'
             }
         }
-        
+
+    except AIServiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"生成想法失败: {str(e)}"
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -67,6 +86,7 @@ async def generate_ai_ideas(
 @router.post("/novelty-check")
 async def check_novelty(
     request: NoveltyCheckRequest,
+    search_service: SearchService = Depends(get_search_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -77,29 +97,16 @@ async def check_novelty(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="缺少想法标题"
             )
-        
-        # 调用Semantic Scholar搜索相似论文
-        search_url = (
-            f"https://api.semanticscholar.org/graph/v1/paper/search"
-            f"?query={request.idea_title}"
-            f"&limit=10"
-            f"&fields=paperId,title,abstract,year,citationCount"
+
+        # 使用 SearchService 搜索相似论文
+        results = await search_service.search_papers(
+            query=request.idea_title,
+            limit=10,
+            offset=0
         )
-        
-        headers = {'Accept': 'application/json'}
-        
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.get(search_url, headers=headers)
-        
-        if response.status_code != 200:
-            raise Exception(f"Semantic Scholar API error: {response.status_code}")
-        
-        data = response.json()
-        similar_papers = data.get('data', [])
-        
+
         # 计算新颖性评分（简化算法）
-        novelty_score = 5
-        paper_count = len(similar_papers)
+        paper_count = len(results)
         if paper_count > 20:
             novelty_score = 1
         elif paper_count > 10:
@@ -108,18 +115,19 @@ async def check_novelty(
             novelty_score = 3
         elif paper_count > 2:
             novelty_score = 4
-        
+        else:
+            novelty_score = 5
+
         # 格式化相似论文
-        formatted_papers = [
-            {
-                'title': p.get('title'),
-                'year': p.get('year'),
-                'citation_count': p.get('citationCount'),
-                'abstract': (p.get('abstract', '')[:200] if p.get('abstract') else '')
-            }
-            for p in similar_papers[:5]
-        ]
-        
+        formatted_papers = []
+        for result in results[:5]:
+            formatted_papers.append({
+                'title': result.title,
+                'year': result.publication_year,
+                'citation_count': result.citation_count,
+                'abstract': (result.abstract[:200] if result.abstract else '')
+            })
+
         return {
             'data': {
                 'novelty_score': novelty_score,
@@ -127,7 +135,12 @@ async def check_novelty(
                 'message': f'发现 {paper_count} 篇相关论文'
             }
         }
-        
+
+    except AIServiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"新颖性检查失败: {str(e)}"
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

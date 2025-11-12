@@ -22,8 +22,12 @@ class Settings(BaseSettings):
     # Semantic Scholar API
     SEMANTIC_SCHOLAR_API_KEY: str
 
-    # MinerU API
-    MINERU_API_TOKEN: str
+    # Mind API 配置 (根据 docs/Mind_API_USAGE.md)
+    MIND_API_HOST: str = "localhost"
+    MIND_API_PORT: int = 8008
+    MIND_API_TIMEOUT: float = 30.0
+    MIND_API_MAX_RETRIES: int = 3
+    MIND_API_MAX_CONCURRENT: int = 2  # 并发请求限制
 
     # CORS配置
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"

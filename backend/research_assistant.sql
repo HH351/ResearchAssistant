@@ -169,6 +169,7 @@ CREATE TABLE `papers`  (
   `citation_count` int NULL DEFAULT 0,
   `pdf_url` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `pdf_storage_url` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  `pdf_file_path` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
   `semantic_scholar_id` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

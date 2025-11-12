@@ -33,15 +33,15 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { supabase, supabaseUrl, supabaseAnonKey } from '../lib/supabase';
+import { paperAPI, mindmapAPI, sessionAPI, chatAPI } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { MindmapNode, MindmapSummary, MindmapArrow } from '../types';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
 
-// Set up PDF.js worker
-pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.js`;
+// Set up PDF.js worker - use reliable CDN
+pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
 // Custom Node Components
 const CustomNode = ({ data }: NodeProps) => {
@@ -94,32 +94,9 @@ export default function PaperReadingPage() {
   const [hasCoordinates, setHasCoordinates] = useState(false);
   const [mindmapCollapsed, setMindmapCollapsed] = useState(false);
 
-  // Convert mindmap data to React Flow format
-  const initialNodes: Node[] = mindmapData.map((node) => ({
-    id: node.node_id || node.id,
-    type: 'custom',
-    position: {
-      x: node.position_x || 0,
-      y: node.position_y || 0,
-    },
-    data: {
-      title: node.title,
-      summary: node.summary || '',
-      tags: node.tags || [],
-    },
-  }));
-
-  const initialEdges: Edge[] = mindmapData
-    .filter(node => node.parent_node_id)
-    .map(node => ({
-      id: `edge-${node.parent_node_id}-${node.node_id || node.id}`,
-      source: node.parent_node_id,
-      target: node.node_id || node.id,
-      type: 'smoothstep',
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-      },
-    }));
+  // Convert mindmap data to React Flow format (initial empty state)
+  const initialNodes: Node[] = [];
+  const initialEdges: Edge[] = [];
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -141,6 +118,104 @@ export default function PaperReadingPage() {
   // Highlight state
   const [highlightBoxes, setHighlightBoxes] = useState<any[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  // Calculate tree layout positions for nodes
+  const calculateTreeLayout = (nodes: typeof mindmapData) => {
+    // Constants for layout
+    const LEVEL_SPACING = 300; // Horizontal spacing between levels
+    const NODE_SPACING = 120;  // Vertical spacing between nodes at same level
+
+    // Group nodes by level
+    const nodesByLevel: Map<number, typeof mindmapData> = new Map();
+    nodes.forEach(node => {
+      const level = node.level || 1;
+      if (!nodesByLevel.has(level)) {
+        nodesByLevel.set(level, []);
+      }
+      nodesByLevel.get(level)!.push(node);
+    });
+
+    // Sort nodes within each level by order_index
+    nodesByLevel.forEach(levelNodes => {
+      levelNodes.sort((a, b) => (a.order_index || 0) - (b.order_index || 0));
+    });
+
+    // Calculate positions
+    const positions = new Map<string, { x: number; y: number }>();
+
+    nodesByLevel.forEach((levelNodes, level) => {
+      const totalHeight = levelNodes.length * NODE_SPACING;
+      const startY = -totalHeight / 2; // Center vertically
+
+      levelNodes.forEach((node, index) => {
+        const nodeId = node.node_id || node.id;
+        positions.set(nodeId, {
+          x: (level - 1) * LEVEL_SPACING,
+          y: startY + index * NODE_SPACING,
+        });
+      });
+    });
+
+    return positions;
+  };
+
+  // Update React Flow nodes and edges when mindmap data changes
+  useEffect(() => {
+    if (mindmapData.length > 0) {
+      // Calculate positions using tree layout
+      const positions = calculateTreeLayout(mindmapData);
+
+      const newNodes: Node[] = mindmapData.map((node) => {
+        const nodeId = node.node_id || node.id;
+        const position = positions.get(nodeId) || { x: 0, y: 0 };
+
+        return {
+          id: nodeId,
+          type: 'custom',
+          position: {
+            x: node.position_x ?? position.x,
+            y: node.position_y ?? position.y,
+          },
+          data: {
+            title: node.title,
+            summary: node.summary || '',
+            tags: node.tags || [],
+          },
+        };
+      });
+
+      // Generate edges from arrows data
+      // Note: Arrows now include both hierarchy relationships (from parent_node_id)
+      // and cross-reference relationships (if provided by Mind API)
+      const edges: Edge[] = arrows.map(arrow => ({
+        id: `arrow-${arrow.arrow_id || arrow.id}`,
+        source: arrow.from_node_id,
+        target: arrow.to_node_id,
+        label: arrow.label || undefined,
+        type: arrow.bidirectional ? 'default' : 'smoothstep',
+        // Use different styles for labeled (cross-reference) vs unlabeled (hierarchy) arrows
+        animated: !!arrow.label, // Animate only cross-reference arrows with labels
+        style: {
+          stroke: arrow.label ? '#f59e0b' : '#94a3b8', // Orange for cross-ref, gray for hierarchy
+          strokeWidth: 2
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: arrow.label ? '#f59e0b' : '#94a3b8',
+        },
+        // Add reverse marker for bidirectional arrows
+        ...(arrow.bidirectional && {
+          markerStart: {
+            type: MarkerType.ArrowClosed,
+            color: arrow.label ? '#f59e0b' : '#94a3b8',
+          },
+        }),
+      }));
+
+      setNodes(newNodes);
+      setEdges(edges);
+    }
+  }, [mindmapData, arrows]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -167,17 +242,9 @@ export default function PaperReadingPage() {
 
   const loadPaper = async () => {
     try {
-      const { data, error } = await supabase
-        .from('papers')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-
-      if (error) throw error;
-      if (data) {
-        setPaper(data);
-        setPdfUrl(data.pdf_url);
-      }
+      const paper = await paperAPI.get(id!);
+      setPaper(paper);
+      setPdfUrl(paper.effective_pdf_url);
     } catch (error) {
       console.error('Error loading paper:', error);
     } finally {
@@ -194,31 +261,19 @@ export default function PaperReadingPage() {
 
   const loadMindmapData = async () => {
     try {
-      const { data: nodesData, error: nodesError } = await supabase
-        .from('mindmap_nodes')
-        .select('*')
-        .eq('paper_id', id)
-        .order('order_index');
-
-      if (nodesError) throw nodesError;
+      // Load mindmap nodes from FastAPI
+      const nodesData = await mindmapAPI.getNodes(id!);
       setMindmapData(nodesData || []);
 
-      const { data: summariesData, error: summariesError } = await supabase
-        .from('mindmap_summaries')
-        .select('*')
-        .eq('paper_id', id);
+      // Load mindmap summaries from FastAPI
+      const summariesResult = await mindmapAPI.getSummaries(id!);
+      setSummaries(summariesResult.data || []);
 
-      if (summariesError) throw summariesError;
-      setSummaries(summariesData || []);
+      // Load mindmap arrows from FastAPI
+      const arrowsResult = await mindmapAPI.getArrows(id!);
+      setArrows(arrowsResult.data || []);
 
-      const { data: arrowsData, error: arrowsError } = await supabase
-        .from('mindmap_arrows')
-        .select('*')
-        .eq('paper_id', id);
-
-      if (arrowsError) throw arrowsError;
-      setArrows(arrowsData || []);
-
+      // Check if nodes have coordinates
       const hasCoords = nodesData?.some(node => node.position_x !== null && node.position_y !== null);
       setHasCoordinates(!!hasCoords);
 
@@ -232,19 +287,9 @@ export default function PaperReadingPage() {
     if (!id) return;
     try {
       setSessionsLoading(true);
-      const { data, error } = await supabase.functions.invoke('session-manager', {
-        method: 'POST',
-        body: {
-          action: 'list',
-          paper_id: id,
-          conversation_type: chatMode,
-        },
-      });
-
-      if (error) throw error;
-      
-      const sessionsData = Array.isArray(data?.data) ? data.data : [];
-      setSessions(sessionsData);
+      // Load sessions from FastAPI
+      const sessionsData = await sessionAPI.list(id, chatMode);
+      setSessions(sessionsData || []);
 
     } catch (error) {
       console.error('Error loading sessions:', error);
@@ -263,14 +308,9 @@ export default function PaperReadingPage() {
     if (!sessionId) return;
     setChatLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('conversations')
-        .select('*')
-        .eq('session_id', sessionId)
-        .order('created_at', { ascending: true });
-
-      if (error) throw error;
-      setChatMessages(data || []);
+      // Load chat history from FastAPI
+      const result = await chatAPI.getHistory(sessionId);
+      setChatMessages(result.data || []);
     } catch (error) {
       console.error('Error loading chat history:', error);
       setChatMessages([]);
@@ -299,22 +339,18 @@ export default function PaperReadingPage() {
   // Create new session
   const createNewSession = async (): Promise<any | null> => {
     try {
-      const { data, error } = await supabase.functions.invoke('session-manager', {
-        method: 'POST',
-        body: {
-          paper_id: id,
-          conversation_type: chatMode,
-          node_id: selectedNode?.node_id || null,
-          title: `New Session...`
-        },
+      // Create session using FastAPI
+      const session = await sessionAPI.create({
+        paper_id: id!,
+        conversation_type: chatMode,
+        title: 'New Session...'
       });
 
-      if (error) throw error;
-      if (data?.data) {
-        setSessions(prevSessions => [data.data, ...prevSessions]);
-        setCurrentSessionId(data.data.id);
+      if (session) {
+        setSessions(prevSessions => [session, ...prevSessions]);
+        setCurrentSessionId(session.id);
         setChatMessages([]);
-        return data.data;
+        return session;
       }
       return null;
     } catch (error) {
@@ -326,14 +362,8 @@ export default function PaperReadingPage() {
   // Delete session
   const deleteSession = async (sessionId: string) => {
     try {
-      const { error } = await supabase.functions.invoke('session-manager', {
-        method: 'DELETE',
-        body: {
-          session_id: sessionId
-        }
-      });
-
-      if (error) throw error;
+      // Delete session using FastAPI
+      await sessionAPI.delete(sessionId);
 
       setSessions(prev => prev.filter(s => s.id !== sessionId));
       if (currentSessionId === sessionId) {
@@ -365,14 +395,8 @@ export default function PaperReadingPage() {
     setEditingSessionId(null);
 
     try {
-      const { error } = await supabase.functions.invoke('session-manager', {
-        method: 'PATCH',
-        body: {
-          session_id: editingSessionId,
-          title: editingTitle,
-        },
-      });
-      if (error) throw error;
+      // Update session title using FastAPI
+      await sessionAPI.update(editingSessionId, { title: editingTitle });
     } catch (error) {
       console.error('Failed to rename session:', error);
       setSessions(originalSessions); // Revert on error
@@ -408,45 +432,18 @@ export default function PaperReadingPage() {
         isFirstMessage = chatMessages.length === 0;
       }
 
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Not authenticated");
+      // Send message using FastAPI with streaming
+      const responseStream = await chatAPI.sendMessage({
+        paper_id: id!,
+        node_id: selectedNode?.node_id || null,
+        question: currentQuestion,
+        session_id: sessionId,
+        conversation_type: chatMode,
+        context: selectedNode?.content || '',
+        generate_title: isFirstMessage,
+      });
 
-      const response = await fetch(
-        `${supabaseUrl}/functions/v1/chat-with-paper`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-            'apikey': supabaseAnonKey,
-          },
-          body: JSON.stringify({
-            paper_id: id,
-            node_id: selectedNode?.node_id || null,
-            question: currentQuestion,
-            session_id: sessionId,
-            conversation_type: chatMode,
-            context: selectedNode?.content || '',
-            generate_title: isFirstMessage,
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        try {
-          const errorJson = JSON.parse(errorText);
-          throw new Error(errorJson.error?.message || 'Failed to get response.');
-        } catch {
-          throw new Error(errorText || 'Failed to get response.');
-        }
-      }
-
-      if (!response.body) {
-        throw new Error("Response body is empty.");
-      }
-
-      const reader = response.body.getReader();
+      const reader = responseStream.getReader();
       const decoder = new TextDecoder();
 
       while (true) {
@@ -465,27 +462,8 @@ export default function PaperReadingPage() {
       }
 
       if (isFirstMessage && sessionId) {
-        // Gracefully update the title without a full refresh
-        try {
-          const { data: updatedSession, error } = await supabase
-            .from('sessions')
-            .select('id, title, updated_at')
-            .eq('id', sessionId)
-            .single();
-
-          if (error) throw error;
-
-          if (updatedSession) {
-            setSessions(prevSessions =>
-              prevSessions.map(s =>
-                s.id === sessionId ? { ...s, title: updatedSession.title, updated_at: updatedSession.updated_at } : s
-              )
-            );
-          }
-        } catch (fetchError) {
-          console.error("Failed to fetch updated session title, falling back to full reload:", fetchError);
-          await loadSessions(); // Fallback to old method on error
-        }
+        // Reload sessions to get updated title
+        await loadSessions();
       }
 
     } catch (error) {
@@ -684,6 +662,15 @@ export default function PaperReadingPage() {
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   onNodeClick={onNodeClick}
+                  defaultEdgeOptions={{
+                    type: 'smoothstep',
+                    animated: false,
+                    style: { stroke: '#94a3b8', strokeWidth: 2 },
+                    markerEnd: {
+                      type: MarkerType.ArrowClosed,
+                      color: '#94a3b8',
+                    },
+                  }}
                   fitView
                   className="bg-neutral-50"
                 >

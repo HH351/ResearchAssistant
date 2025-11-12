@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Search, ArrowLeft, Save, ExternalLink, Award, Loader2, Eye, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ArrowLeft, Save, ExternalLink, Award, Loader2, Eye, AlertCircle, ChevronLeft, ChevronRight, Upload } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, Workspace, Paper } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import FileUploadModal from '../components/FileUploadModal';
 
 const PAPERS_PER_PAGE = 10;
 
@@ -14,6 +15,7 @@ export default function WorkspaceDetailPage() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
   const [paperStates, setPaperStates] = useState<Record<string, 'idle' | 'parsing' | 'ready' | 'error'>>({});
+  const [paperProgress, setPaperProgress] = useState<Record<string, number>>({});
   
   // Search and pagination state
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -25,6 +27,7 @@ export default function WorkspaceDetailPage() {
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
 
   useEffect(() => {
     if (id && user) {
@@ -127,7 +130,7 @@ export default function WorkspaceDetailPage() {
         publication_year: paper.publication_year,
         venue: paper.venue,
         citation_count: paper.citation_count,
-        pdf_url: paper.pdf_url,
+        pdf_url: paper.effective_pdf_url,
       });
 
       setPapers([data, ...papers]);
@@ -142,26 +145,75 @@ export default function WorkspaceDetailPage() {
   const generateMindmap = async (paperId: string) => {
     try {
       const paper = papers.find(p => p.id === paperId);
-      if (!paper || !paper.pdf_url) {
+      if (!paper || !paper.effective_pdf_url) {
         setErrorMessage('论文PDF链接不可用');
         return;
       }
 
       setPaperStates({ ...paperStates, [paperId]: 'parsing' });
+      setPaperProgress({ ...paperProgress, [paperId]: 0 });
       setErrorMessage('');
 
-      await mindmapAPI.parse(paperId, paper.pdf_url);
-      
-      setPaperStates({ ...paperStates, [paperId]: 'ready' });
-      
-      setTimeout(() => {
-        navigate(`/papers/${paperId}`);
-      }, 500);
-      
+      // 提交任务，获取task_id
+      const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url);
+      const taskId = parseResult.data.task_id;
+
+      // 开始轮询进度
+      const pollInterval = 2000; // 2秒轮询一次
+      const maxPolls = 150; // 最多轮询5分钟 (2s * 150 = 300s)
+      let pollCount = 0;
+
+      const pollProgress = async (): Promise<void> => {
+        try {
+          pollCount++;
+
+          // 查询进度
+          const progressResult = await mindmapAPI.getProgress(taskId);
+          const { status, progress } = progressResult.data;
+
+          console.log(`任务进度: ${status} - ${progress}%`);
+
+          // 更新进度显示
+          setPaperProgress(prev => ({ ...prev, [paperId]: progress }));
+
+          if (status === 'completed') {
+            // 任务完成，保存结果到数据库
+            await mindmapAPI.complete(taskId, paperId);
+
+            setPaperStates(prev => ({ ...prev, [paperId]: 'ready' }));
+            setPaperProgress(prev => ({ ...prev, [paperId]: 100 }));
+            setErrorMessage('');
+
+            setTimeout(() => {
+              navigate(`/papers/${paperId}`);
+            }, 500);
+
+            return;
+          } else if (status === 'failed') {
+            // 任务失败
+            throw new Error('思维导图生成失败');
+          } else if (pollCount >= maxPolls) {
+            // 超时
+            throw new Error('思维导图生成超时，请稍后刷新页面查看');
+          } else {
+            // 继续轮询
+            setTimeout(() => pollProgress(), pollInterval);
+          }
+        } catch (error: any) {
+          console.error('轮询进度错误:', error);
+          setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
+          setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
+          setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}`);
+        }
+      };
+
+      // 开始第一次轮询
+      setTimeout(() => pollProgress(), pollInterval);
+
     } catch (error: any) {
       console.error('Error generating mindmap:', error);
       setPaperStates({ ...paperStates, [paperId]: 'error' });
-      setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}。这可能需要几分钟时间，请稍后刷新页面查看。`);
+      setErrorMessage(`提交任务失败：${error.message || '未知错误'}`);
     }
   };
 
@@ -179,13 +231,14 @@ export default function WorkspaceDetailPage() {
 
   const getButtonContent = (paperId: string) => {
     const state = paperStates[paperId];
-    
+    const progress = paperProgress[paperId] || 0;
+
     switch (state) {
       case 'parsing':
         return (
           <>
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>解析中...</span>
+            <span>解析中 ({progress}%)</span>
           </>
         );
       case 'ready':
@@ -271,25 +324,36 @@ export default function WorkspaceDetailPage() {
         )}
 
         <div className="mb-12">
-          <form onSubmit={handleSearchSubmit} className="max-w-4xl">
-            <div className="relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-500" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="例如：找最近6个月关于大语言模型代码生成的高引用论文"
-                className="w-full pl-12 pr-4 py-4 border-2 border-neutral-200 rounded-lg focus:outline-none focus:border-primary-500 text-body"
-              />
-              <button
-                type="submit"
-                disabled={searching}
-                className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50"
-              >
-                {searching ? '搜索中...' : '搜索'}
-              </button>
-            </div>
-          </form>
+          <div className="max-w-5xl flex items-center space-x-4">
+            <form onSubmit={handleSearchSubmit} className="flex-1">
+              <div className="relative">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-500" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="例如：找最近6个月关于大语言模型代码生成的高引用论文"
+                  className="w-full pl-12 pr-4 py-4 border-2 border-neutral-200 rounded-lg focus:outline-none focus:border-primary-500 text-body"
+                />
+                <button
+                  type="submit"
+                  disabled={searching}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50"
+                >
+                  {searching ? '搜索中...' : '搜索'}
+                </button>
+              </div>
+            </form>
+
+            <button
+              onClick={() => setIsUploadModalOpen(true)}
+              className="flex items-center space-x-2 px-4 py-4 border-2 border-neutral-200 rounded-lg hover:border-primary-400 hover:text-primary-600 transition-colors group"
+              title="上传PDF论文"
+            >
+              <Upload className="w-5 h-5 text-neutral-500 group-hover:text-primary-600" />
+              <span className="text-body font-medium">上传</span>
+            </button>
+          </div>
         </div>
 
         <div className="mb-12">
@@ -299,7 +363,7 @@ export default function WorkspaceDetailPage() {
           {papers.length === 0 ? (
             <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">
               <p className="text-body text-neutral-500">
-                使用上方搜索框开始检索论文
+                使用上方搜索框检索论文，或上传PDF文件
               </p>
             </div>
           ) : (
@@ -369,7 +433,7 @@ export default function WorkspaceDetailPage() {
                         <span className="text-caption font-semibold">{paper.importance_score}</span>
                       </div>
                     </div>
-                    
+
                     <div className="flex items-center space-x-4 text-caption text-neutral-500 mb-4">
                       <span>{paper.authors?.slice(0, 3).map((a: any) => a.name).join(', ')}</span>
                       <span>•</span>
@@ -392,9 +456,9 @@ export default function WorkspaceDetailPage() {
                         <Save className="w-4 h-4" />
                         <span>保存到工作区</span>
                       </button>
-                      {paper.pdf_url && (
+                      {paper.effective_pdf_url && (
                         <a
-                          href={paper.pdf_url}
+                          href={paper.effective_pdf_url}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-center space-x-2 px-6 py-2 border border-neutral-200 text-neutral-700 rounded-md text-small font-medium hover:bg-neutral-50"
@@ -439,6 +503,21 @@ export default function WorkspaceDetailPage() {
               </div>
             )}
           </div>
+        )}
+
+        {workspace && (
+          <FileUploadModal
+            isOpen={isUploadModalOpen}
+            onClose={() => setIsUploadModalOpen(false)}
+            workspaceId={workspace.id}
+            onUploadComplete={() => {
+              loadPapers();
+            }}
+            onError={(message) => {
+              setErrorMessage(message);
+              setTimeout(() => setErrorMessage(''), 5000);
+            }}
+          />
         )}
       </div>
     </div>

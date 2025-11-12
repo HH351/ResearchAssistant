@@ -1,80 +1,101 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import os
+import re
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import List
+
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
-import httpx
 import sys
 sys.path.append('..')
 from database import get_db
-from models import User, Paper
-from schemas import PaperSearch, PaperCreate, PaperResponse
+from models import User, Paper, Workspace
+from schemas import PaperSearch, PaperCreate, PaperResponse, PaperUploadResponse
 from auth import get_current_user
 from config import settings
+from dependencies import get_search_service
+from services.ai_service_client import AIServiceError, ServiceTimeoutError
+
+def format_paper_response(paper: Paper) -> dict:
+    """格式化论文响应，添加有效的PDF URL"""
+    paper_dict = {
+        "id": paper.id,
+        "workspace_id": paper.workspace_id,
+        "title": paper.title,
+        "authors": paper.authors,
+        "abstract": paper.abstract,
+        "publication_year": paper.publication_year,
+        "venue": paper.venue,
+        "citation_count": paper.citation_count,
+        "pdf_url": paper.pdf_url,
+        "pdf_storage_url": paper.pdf_storage_url,
+        "semantic_scholar_id": paper.semantic_scholar_id,
+        "created_at": paper.created_at,
+        "updated_at": paper.updated_at,
+        "effective_pdf_url": None
+    }
+
+    # 设置有效的PDF URL
+    if paper.pdf_url:
+        paper_dict["effective_pdf_url"] = paper.pdf_url
+    elif paper.pdf_storage_url:
+        paper_dict["effective_pdf_url"] = f"/papers/{paper.id}/pdf"
+
+    return paper_dict
 
 router = APIRouter(prefix="/papers", tags=["论文"])
 
 @router.post("/search")
 async def search_papers(
     search_data: PaperSearch,
+    search_service=Depends(get_search_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """搜索论文（调用Semantic Scholar API）"""
     try:
-        search_url = (
-            f"https://api.semanticscholar.org/graph/v1/paper/search"
-            f"?query={search_data.query}"
-            f"&limit={search_data.limit}"
-            f"&offset={search_data.offset}"
-            f"&fields=paperId,title,abstract,authors,year,venue,citationCount,externalIds"
+        # Use SearchService to search papers
+        results = await search_service.search_papers(
+            query=search_data.query,
+            limit=search_data.limit,
+            offset=search_data.offset
         )
-        
-        headers = {
-            'Accept': 'application/json',
-            'x-api-key': settings.SEMANTIC_SCHOLAR_API_KEY
-        }
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.get(search_url, headers=headers, timeout=30.0)
-            
-        if response.status_code != 200:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Semantic Scholar API错误: {response.status_code}"
-            )
-        
-        data = response.json()
-        
-        # 格式化数据
+
+        # Convert PaperSearchResult objects to dict format expected by frontend
         papers = []
-        for paper in data.get('data', []):
+        for result in results:
             papers.append({
-                'semantic_scholar_id': paper.get('paperId'),
-                'title': paper.get('title'),
-                'authors': paper.get('authors', []),
-                'abstract': paper.get('abstract', ''),
+                'semantic_scholar_id': result.semantic_scholar_id,
+                'title': result.title,
+                'authors': result.authors,
+                'abstract': result.abstract,
                 'publication_info': {
-                    'year': paper.get('year'),
-                    'venue': paper.get('venue', ''),
+                    'year': result.publication_year,
+                    'venue': result.venue or '',
                 },
-                'citation_count': paper.get('citationCount', 0),
-                'importance_score': paper.get('citationCount', 0),
-                'pdf_url': (
-                    f"https://arxiv.org/pdf/{paper['externalIds']['ArXiv']}.pdf"
-                    if paper.get('externalIds', {}).get('ArXiv')
-                    else None
-                )
+                'citation_count': result.citation_count,
+                'importance_score': result.importance_score,
+                'pdf_url': result.pdf_url
             })
-        
+
         return {
             'data': {
                 'papers': papers,
-                'total': data.get('total', 0)
+                'total': len(papers)
             }
         }
-        
-    except httpx.TimeoutException:
+
+    except ServiceTimeoutError:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="搜索请求超时"
+        )
+    except AIServiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"搜索失败: {str(e)}"
         )
     except Exception as e:
         raise HTTPException(
@@ -108,7 +129,19 @@ async def get_paper(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="论文不存在"
         )
-    return paper
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    return format_paper_response(paper)
 
 @router.get("/workspace/{workspace_id}")
 async def get_workspace_papers(
@@ -117,8 +150,20 @@ async def get_workspace_papers(
     db: Session = Depends(get_db)
 ):
     """获取工作空间的所有论文"""
+    # 验证用户有权限访问该工作空间
+    workspace = db.query(Workspace).filter(
+        Workspace.id == workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该工作空间"
+        )
+
     papers = db.query(Paper).filter(Paper.workspace_id == workspace_id).all()
-    return {'data': papers}
+    return {'data': [format_paper_response(paper) for paper in papers]}
 
 @router.delete("/{paper_id}")
 async def delete_paper(
@@ -136,3 +181,174 @@ async def delete_paper(
     db.delete(paper)
     db.commit()
     return {'message': '论文已删除'}
+
+
+def sanitize_filename(filename: str) -> str:
+    """清理文件名，移除特殊字符"""
+    filename = filename.replace('/', '_').replace('\\', '_')
+    filename = re.sub(r'[^a-zA-Z0-9_\-\.]', '_', filename)
+    return filename
+
+
+def generate_unique_filename(original_filename: str) -> str:
+    """生成唯一文件名"""
+    name, ext = os.path.splitext(original_filename)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    random_str = str(uuid.uuid4())[:8]
+    return f"{name}_{timestamp}_{random_str}{ext}"
+
+
+def extract_title_from_filename(filename: str) -> str:
+    """从文件名提取标题"""
+    title = os.path.splitext(filename)[0]
+    title = title.replace('_', ' ').replace('-', ' ')
+    title = ' '.join(title.split())
+    max_length = 200
+    if len(title) > max_length:
+        title = title[:max_length-3] + "..."
+    return title.strip()
+
+
+@router.post("/upload", response_model=PaperUploadResponse)
+async def upload_papers(
+    workspace_id: str = Form(...),
+    files: List[UploadFile] = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """上传论文PDF文件"""
+
+    MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+    UPLOAD_DIR = Path(settings.UPLOAD_DIR)
+
+    # 验证工作区存在且属于当前用户
+    workspace = db.query(Workspace).filter(
+        Workspace.id == workspace_id,
+        Workspace.user_id == current_user.id  # Compare with User.id (UUID), not User.user_id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该工作区"
+        )
+
+    # 确保上传目录存在
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+    uploaded_papers = []
+    errors = []
+
+    for file in files:
+        try:
+            # 验证文件类型
+            if not file.content_type or file.content_type != "application/pdf":
+                errors.append({
+                    "filename": file.filename,
+                    "error": "仅支持 PDF 格式文件"
+                })
+                continue
+
+            # 验证文件大小
+            content = await file.read()
+            if len(content) > MAX_FILE_SIZE:
+                errors.append({
+                    "filename": file.filename,
+                    "error": f"文件大小超过 {MAX_FILE_SIZE // (1024 * 1024)}MB 限制"
+                })
+                continue
+
+            # 生成唯一文件名
+            safe_filename = sanitize_filename(file.filename)
+            unique_filename = generate_unique_filename(safe_filename)
+            file_path = UPLOAD_DIR / unique_filename
+
+            # 保存文件
+            with open(file_path, "wb") as f:
+                f.write(content)
+
+            # 提取标题
+            title = extract_title_from_filename(file.filename)
+
+            # 创建Paper记录
+            # pdf_file_path: 实际文件的绝对路径（如 /home/user/project/uploads/file.pdf）
+            # pdf_storage_url: 相对路径（如 ./uploads/file.pdf），用于 API endpoint
+            paper = Paper(
+                workspace_id=workspace_id,
+                title=title,
+                authors=[],
+                abstract="",
+                citation_count=0,
+                pdf_file_path=str(file_path.resolve()),  # 绝对路径，用于 Mind API
+                pdf_storage_url=str(file_path)  # 相对路径，用于保持向后兼容
+            )
+
+            db.add(paper)
+            db.commit()
+            db.refresh(paper)
+
+            uploaded_papers.append(paper)
+
+        except Exception as e:
+            errors.append({
+                "filename": file.filename,
+                "error": f"上传失败: {str(e)}"
+            })
+
+        finally:
+            await file.close()
+
+    return PaperUploadResponse(
+        uploaded_count=len(uploaded_papers),
+        failed_count=len(errors),
+        papers=[format_paper_response(paper) for paper in uploaded_papers],
+        errors=errors
+    )
+
+
+@router.get("/{paper_id}/pdf")
+async def get_pdf(
+    paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文PDF文件"""
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    if not paper.pdf_storage_url:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="PDF文件不存在"
+        )
+
+    pdf_path = Path(paper.pdf_storage_url)
+
+    if not pdf_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="PDF文件不存在"
+        )
+
+    return FileResponse(
+        path=pdf_path,
+        media_type="application/pdf",
+        filename=pdf_path.name
+    )
