@@ -38,3 +38,11 @@ __pycache__/
 # Temporary scripts
 clear_*.sql
 clear_*.py
+
+# TypeScript build info
+tsconfig.tsbuildinfo
+
+# Screenshot files
+*.png
+!public/*.png
+!src/assets/*.png

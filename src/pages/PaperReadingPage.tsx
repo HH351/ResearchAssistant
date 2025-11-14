@@ -1,17 +1,17 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Document, Page, pdfjs } from 'react-pdf';
+import { useMindmapState } from '../hooks/useMindmapState';
+import { calculateNodePositions, getVisibleNodes } from '../lib/mindmapLayout';
+import CustomNode from '../components/mindmap/CustomNode';
+import { MindmapControls } from '../components/mindmap/MindmapControls';
 import ReactFlow, {
   Node,
   Edge,
   Background,
   Controls,
-  useNodesState,
-  useEdgesState,
-  Connection,
-  addEdge,
   MarkerType,
-  NodeProps,
+  ReactFlowInstance,
 } from 'reactflow';
 import {
   ArrowLeft,
@@ -42,18 +42,6 @@ import 'reactflow/dist/style.css';
 
 // Set up PDF.js worker - use reliable CDN
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
-
-// Custom Node Components
-const CustomNode = ({ data }: NodeProps) => {
-  return (
-    <div className="px-4 py-2 shadow-md rounded-md bg-white border-2 border-neutral-200 min-w-[150px]">
-      <div className="text-small font-semibold text-neutral-900">{data.title}</div>
-      {data.summary && (
-        <div className="text-caption text-neutral-600 mt-1">{data.summary}</div>
-      )}
-    </div>
-  );
-};
 
 const nodeTypes = {
   custom: CustomNode,
@@ -93,13 +81,75 @@ export default function PaperReadingPage() {
   const [selectedNode, setSelectedNode] = useState<MindmapNode | null>(null);
   const [hasCoordinates, setHasCoordinates] = useState(false);
   const [mindmapCollapsed, setMindmapCollapsed] = useState(false);
+  const mindmapWrapperRef = useRef<HTMLDivElement | null>(null);
+  const initialCollapseAppliedRef = useRef(false);
+
+  // New mindmap state management
+  const {
+    collapsedNodes,
+    zoomLevel,
+    setCollapsedNodes,
+    setZoom,
+    zoomIn: zoomInMindmap,
+    zoomOut: zoomOutMindmap,
+    resetZoom: resetZoomMindmap,
+  } = useMindmapState();
+
+  const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null);
+
+  useEffect(() => {
+    initialCollapseAppliedRef.current = false;
+    setCollapsedNodes(new Set());
+  }, [id, setCollapsedNodes]);
+
+  useEffect(() => {
+    if (initialCollapseAppliedRef.current || mindmapData.length === 0) {
+      return;
+    }
+
+    const defaultCollapsed = new Set<string>();
+    mindmapData.forEach(node => {
+      const level = node.level ?? 1;
+      if (level >= 2) {
+        defaultCollapsed.add(node.node_id || node.id);
+      }
+    });
+
+    setCollapsedNodes(defaultCollapsed);
+    initialCollapseAppliedRef.current = true;
+  }, [mindmapData, setCollapsedNodes]);
+
+  // Collapse all and expand all functions
+  const collapseAllNodes = useCallback(() => {
+    const collapseTargets = new Set<string>();
+    mindmapData.forEach(node => {
+      collapseTargets.add(node.node_id || node.id);
+    });
+    setCollapsedNodes(collapseTargets);
+  }, [mindmapData, setCollapsedNodes]);
+
+  const expandAllNodes = useCallback(() => {
+    setCollapsedNodes(new Set());
+  }, [setCollapsedNodes]);
+
+  const handleNodeToggle = useCallback((nodeId: string) => {
+    setCollapsedNodes(prev => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
+    });
+  }, [setCollapsedNodes]);
 
   // Convert mindmap data to React Flow format (initial empty state)
   const initialNodes: Node[] = [];
   const initialEdges: Edge[] = [];
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const [nodes, setNodes] = useState<Node[]>(initialNodes);
+  const [edges, setEdges] = useState<Edge[]>(initialEdges);
 
   // Chat state
   const [sessions, setSessions] = useState<any[]>([]);
@@ -119,103 +169,158 @@ export default function PaperReadingPage() {
   const [highlightBoxes, setHighlightBoxes] = useState<any[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
-  // Calculate tree layout positions for nodes
-  const calculateTreeLayout = (nodes: typeof mindmapData) => {
-    // Constants for layout
-    const LEVEL_SPACING = 300; // Horizontal spacing between levels
-    const NODE_SPACING = 120;  // Vertical spacing between nodes at same level
 
-    // Group nodes by level
-    const nodesByLevel: Map<number, typeof mindmapData> = new Map();
-    nodes.forEach(node => {
-      const level = node.level || 1;
-      if (!nodesByLevel.has(level)) {
-        nodesByLevel.set(level, []);
-      }
-      nodesByLevel.get(level)!.push(node);
-    });
-
-    // Sort nodes within each level by order_index
-    nodesByLevel.forEach(levelNodes => {
-      levelNodes.sort((a, b) => (a.order_index || 0) - (b.order_index || 0));
-    });
-
-    // Calculate positions
-    const positions = new Map<string, { x: number; y: number }>();
-
-    nodesByLevel.forEach((levelNodes, level) => {
-      const totalHeight = levelNodes.length * NODE_SPACING;
-      const startY = -totalHeight / 2; // Center vertically
-
-      levelNodes.forEach((node, index) => {
-        const nodeId = node.node_id || node.id;
-        positions.set(nodeId, {
-          x: (level - 1) * LEVEL_SPACING,
-          y: startY + index * NODE_SPACING,
-        });
-      });
-    });
-
-    return positions;
-  };
-
-  // Update React Flow nodes and edges when mindmap data changes
+  // Update React Flow nodes and edges when mindmap data or collapse state changes
   useEffect(() => {
-    if (mindmapData.length > 0) {
-      // Calculate positions using tree layout
-      const positions = calculateTreeLayout(mindmapData);
-
-      const newNodes: Node[] = mindmapData.map((node) => {
-        const nodeId = node.node_id || node.id;
-        const position = positions.get(nodeId) || { x: 0, y: 0 };
-
-        return {
-          id: nodeId,
-          type: 'custom',
-          position: {
-            x: node.position_x ?? position.x,
-            y: node.position_y ?? position.y,
-          },
-          data: {
-            title: node.title,
-            summary: node.summary || '',
-            tags: node.tags || [],
-          },
-        };
-      });
-
-      // Generate edges from arrows data
-      // Note: Arrows now include both hierarchy relationships (from parent_node_id)
-      // and cross-reference relationships (if provided by Mind API)
-      const edges: Edge[] = arrows.map(arrow => ({
-        id: `arrow-${arrow.arrow_id || arrow.id}`,
-        source: arrow.from_node_id,
-        target: arrow.to_node_id,
-        label: arrow.label || undefined,
-        type: arrow.bidirectional ? 'default' : 'smoothstep',
-        // Use different styles for labeled (cross-reference) vs unlabeled (hierarchy) arrows
-        animated: !!arrow.label, // Animate only cross-reference arrows with labels
-        style: {
-          stroke: arrow.label ? '#f59e0b' : '#94a3b8', // Orange for cross-ref, gray for hierarchy
-          strokeWidth: 2
-        },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: arrow.label ? '#f59e0b' : '#94a3b8',
-        },
-        // Add reverse marker for bidirectional arrows
-        ...(arrow.bidirectional && {
-          markerStart: {
-            type: MarkerType.ArrowClosed,
-            color: arrow.label ? '#f59e0b' : '#94a3b8',
-          },
-        }),
-      }));
-
-      setNodes(newNodes);
-      setEdges(edges);
+    if (mindmapData.length === 0) {
+      setNodes([]);
+      setEdges([]);
+      return;
     }
-  }, [mindmapData, arrows]);
+
+    const visibleMindmapNodes = getVisibleNodes(mindmapData, collapsedNodes);
+    if (visibleMindmapNodes.length === 0) {
+      setNodes([]);
+      setEdges([]);
+      return;
+    }
+
+    const viewportWidth = mindmapWrapperRef.current?.clientWidth ?? 1200;
+    const nodesWithPositions = calculateNodePositions(visibleMindmapNodes, viewportWidth);
+    const visibleNodeIds = new Set(nodesWithPositions.map(n => n.node_id || n.id));
+
+    const newNodes: Node[] = nodesWithPositions.map(node => {
+      const nodeId = node.node_id || node.id;
+      const hasChildren = mindmapData.some(n => n.parent_node_id === node.id || n.parent_node_id === node.node_id);
+
+      return {
+        id: nodeId,
+        type: 'custom',
+        position: node.position,
+        data: {
+          title: node.title,
+          summary: node.summary || '',
+          tags: node.tags || [],
+          level: node.level || 1,
+          id: nodeId,
+          hasChildren,
+          isCollapsed: collapsedNodes.has(nodeId),
+          onCollapse: () => handleNodeToggle(nodeId),
+        },
+      };
+    });
+
+    const allEdges: Edge[] = [];
+    const edgeSet = new Set<string>();
+
+    visibleMindmapNodes.forEach(node => {
+      if (!node.parent_node_id) {
+        return;
+      }
+      const parentNode = mindmapData.find(n => n.id === node.parent_node_id);
+      if (!parentNode) {
+        return;
+      }
+
+      const childNodeId = node.node_id || node.id;
+      const parentNodeId = parentNode.node_id || parentNode.id;
+      if (!visibleNodeIds.has(parentNodeId) || !visibleNodeIds.has(childNodeId)) {
+        return;
+      }
+
+      const edgeKey = `${parentNodeId}-${childNodeId}`;
+      if (edgeSet.has(edgeKey)) {
+        return;
+      }
+
+      allEdges.push({
+        id: `hierarchy-${edgeKey}`,
+        source: parentNodeId,
+        target: childNodeId,
+        type: 'smoothstep',
+        animated: false,
+        style: {
+          stroke: '#94a3b8',
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+        },
+      });
+      edgeSet.add(edgeKey);
+    });
+
+    arrows.forEach(arrow => {
+      const edgeKey = `${arrow.from_node_id}-${arrow.to_node_id}`;
+      if (edgeSet.has(edgeKey)) {
+        return;
+      }
+
+      const sourceNode = mindmapData.find(n => (n.node_id || n.id) === arrow.from_node_id);
+      const targetNode = mindmapData.find(n => (n.node_id || n.id) === arrow.to_node_id);
+
+      if (
+        sourceNode &&
+        targetNode &&
+        visibleNodeIds.has(sourceNode.node_id || sourceNode.id) &&
+        visibleNodeIds.has(targetNode.node_id || targetNode.id)
+      ) {
+        allEdges.push({
+          id: `arrow-${arrow.arrow_id || arrow.id}`,
+          source: arrow.from_node_id,
+          target: arrow.to_node_id,
+          label: arrow.label || undefined,
+          type: 'smoothstep',
+          animated: !!arrow.label,
+          style: {
+            stroke: arrow.label ? '#f59e0b' : '#94a3b8',
+            strokeWidth: 2,
+            strokeDasharray: arrow.label ? undefined : '6 3',
+            strokeLinecap: 'round',
+          },
+        });
+        edgeSet.add(edgeKey);
+      }
+    });
+
+    setNodes(newNodes);
+    setEdges(allEdges);
+  }, [mindmapData, arrows, collapsedNodes]);
+
+  // Keep React Flow view fitted to current nodes for cleaner layout
+  useEffect(() => {
+    if (!reactFlowInstance || nodes.length === 0) {
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      reactFlowInstance.fitView({
+        padding: 0.25,
+        includeHiddenNodes: false,
+        duration: 400,
+        minZoom: 0.15,
+        maxZoom: 2.5,
+      });
+      const { zoom } = reactFlowInstance.getViewport();
+      setZoom(zoom);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [nodes, reactFlowInstance, setZoom]);
+
+  // Apply zoom level changes triggered from MindmapControls
+  useEffect(() => {
+    if (!reactFlowInstance) {
+      return;
+    }
+    const currentViewport = reactFlowInstance.getViewport();
+    reactFlowInstance.setViewport(
+      { ...currentViewport, zoom: zoomLevel },
+      { duration: 200 }
+    );
+  }, [zoomLevel, reactFlowInstance]);
+
+  const handleReactFlowInit = useCallback((instance: ReactFlowInstance) => {
+    setReactFlowInstance(instance);
+  }, []);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -651,32 +756,43 @@ export default function PaperReadingPage() {
             </div>
 
             {/* Mindmap content */}
-            <div className={`h-full pt-12 ${
-              mindmapCollapsed ? 'hidden' : 'block'
-            }`}>
+            <div
+              className={`mindmap-content-wrapper pt-12 ${
+                mindmapCollapsed ? 'mindmap-content-collapsed' : 'mindmap-content-expanded'
+              }`}
+            >
               {mindmapData.length > 0 ? (
-                <ReactFlow
-                  nodes={nodes}
-                  edges={edges}
-                  nodeTypes={nodeTypes}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={onEdgesChange}
-                  onNodeClick={onNodeClick}
-                  defaultEdgeOptions={{
-                    type: 'smoothstep',
-                    animated: false,
-                    style: { stroke: '#94a3b8', strokeWidth: 2 },
-                    markerEnd: {
-                      type: MarkerType.ArrowClosed,
-                      color: '#94a3b8',
-                    },
-                  }}
-                  fitView
-                  className="bg-neutral-50"
-                >
-                  <Controls />
-                  <Background />
-                </ReactFlow>
+                <div className="relative w-full h-full" ref={mindmapWrapperRef}>
+                  <MindmapControls
+                    zoomLevel={zoomLevel}
+                    onZoomIn={zoomInMindmap}
+                    onZoomOut={zoomOutMindmap}
+                    onReset={resetZoomMindmap}
+                    onCollapseAll={collapseAllNodes}
+                    onExpandAll={expandAllNodes}
+                  />
+                  <ReactFlow
+                    nodes={nodes}
+                    edges={edges}
+                    nodeTypes={nodeTypes}
+                    nodeDragThreshold={999999}
+                    nodesDraggable={false}
+                    onNodeClick={onNodeClick}
+                    onInit={handleReactFlowInit}
+                    minZoom={0.2}
+                    maxZoom={2.5}
+                    defaultEdgeOptions={{
+                      type: 'smoothstep',
+                      animated: false,
+                      style: { stroke: '#94a3b8', strokeWidth: 2, strokeLinecap: 'round' },
+                    }}
+                    fitView
+                    className="bg-neutral-50"
+                  >
+                    <Controls showZoom={false} showFitView={false} showInteractive={false} />
+                    <Background />
+                  </ReactFlow>
+                </div>
               ) : (
                 <div className="h-full flex items-center justify-center">
                   <p className="text-small text-neutral-400">Loading mindmap data...</p>

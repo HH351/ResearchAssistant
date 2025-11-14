@@ -322,18 +322,55 @@ async def complete_mindmap_generation(
 
         # 从父子关系自动生成箭头（补充Mind API未提供的arrows）
         # 查询所有有父节点的节点
+        print(f"\n" + "="*80)
+        print(f"[Mindmap Debug] Starting arrow generation for paper_id: {paper_id}")
+        print(f"="*80)
+
         nodes_with_parent = db.query(MindmapNode).filter(
             MindmapNode.paper_id == paper_id,
             MindmapNode.parent_node_id.isnot(None)
         ).all()
 
+        print(f"[Mindmap Debug] Found {len(nodes_with_parent)} nodes with parent_node_id")
+
+        if len(nodes_with_parent) == 0:
+            print(f"[Mindmap Debug] WARNING: No nodes with parent_node_id found!")
+            # 检查所有节点的parent_node_id
+            all_nodes = db.query(MindmapNode).filter(
+                MindmapNode.paper_id == paper_id
+            ).all()
+            print(f"[Mindmap Debug] Total nodes for paper: {len(all_nodes)}")
+            for i, n in enumerate(all_nodes[:10]):  # 输出前10个节点查看
+                print(f"[Mindmap Debug] Node {i+1}: id={n.id}, node_id={n.node_id}, parent_node_id={n.parent_node_id}")
+
         # 为每个父子关系创建箭头
         arrow_counter = 1
-        for node in nodes_with_parent:
+        arrows_created = 0
+
+        for i, node in enumerate(nodes_with_parent):
+            print(f"\n[Mindmap Debug] Processing node {i+1}/{len(nodes_with_parent)}:")
+            print(f"[Mindmap Debug]   Node ID (db): {node.id}")
+            print(f"[Mindmap Debug]   Node ID (node_id): {node.node_id}")
+            print(f"[Mindmap Debug]   Parent Node ID (db): {node.parent_node_id}")
+
             # 获取父节点的node_id
             parent_node = db.query(MindmapNode).filter(
                 MindmapNode.id == node.parent_node_id
             ).first()
+
+            if not parent_node:
+                print(f"[Mindmap Debug]   ERROR: Parent node not found in database!")
+                continue
+
+            print(f"[Mindmap Debug]   Found parent node:")
+            print(f"[Mindmap Debug]     Parent ID (db): {parent_node.id}")
+            print(f"[Mindmap Debug]     Parent ID (node_id): {parent_node.node_id}")
+
+            if parent_node and parent_node.node_id:
+                arrow_id = f"arrow_{arrow_counter}"
+                print(f"[Mindmap Debug]   Creating arrow: {arrow_id}")
+                print(f"[Mindmap Debug]     from_node_id: {parent_node.node_id}")
+                print(f"[Mindmap Debug]     to_node_id: {node.node_id}")
 
             if parent_node and parent_node.node_id:
                 arrow_id = f"arrow_{arrow_counter}"
@@ -349,6 +386,13 @@ async def complete_mindmap_generation(
                 )
                 db.add(new_arrow)
                 arrow_counter += 1
+                arrows_created += 1
+            else:
+                print(f"[Mindmap Debug]   WARNING: Parent node has no node_id! Skipping.")
+
+        print(f"\n" + "="*80)
+        print(f"[Mindmap Debug] Arrow generation complete: created {arrows_created} arrows")
+        print(f"="*80 + "\n")
 
         db.commit()
 
@@ -378,6 +422,22 @@ async def get_mindmap_nodes(
 ):
     """获取论文的思维导图节点"""
     nodes = db.query(MindmapNode).filter(MindmapNode.paper_id == paper_id).all()
+
+    print(f"\n[Mindmap Debug] GET /mindmap/{paper_id}/nodes")
+    print(f"[Mindmap Debug] 返回节点数量: {len(nodes)}")
+    if nodes:
+        print(f"[Mindmap Debug] 样例节点 #1:")
+        print(f"  - id: {nodes[0].id}")
+        print(f"  - node_id: {nodes[0].node_id}")
+        print(f"  - title: {nodes[0].title}")
+        print(f"  - parent_node_id: {nodes[0].parent_node_id}")
+        if len(nodes) > 1:
+            print(f"[Mindmap Debug] 样例节点 #2:")
+            print(f"  - id: {nodes[1].id}")
+            print(f"  - node_id: {nodes[1].node_id}")
+            print(f"  - title: {nodes[1].title}")
+            print(f"  - parent_node_id: {nodes[1].parent_node_id}")
+
     return nodes
 
 @router.get("/{paper_id}/summaries")
@@ -397,5 +457,21 @@ async def get_mindmap_arrows(
     db: Session = Depends(get_db)
 ):
     """获取论文的思维导图箭头"""
+    print(f"\n[Mindmap Debug] API Call: GET /mindmap/{paper_id}/arrows")
+    print(f"[Mindmap Debug] User: {current_user.user_id}")
+
     arrows = db.query(MindmapArrow).filter(MindmapArrow.paper_id == paper_id).all()
+
+    print(f"[Mindmap Debug] Retrieved {len(arrows)} arrows from database")
+
+    if len(arrows) > 0:
+        print(f"[Mindmap Debug] Showing first 5 arrows:")
+        for i, arrow in enumerate(arrows[:5]):
+            print(f"[Mindmap Debug]   Arrow {i+1}: id={arrow.id}, arrow_id={arrow.arrow_id}")
+            print(f"[Mindmap Debug]     from_node_id={arrow.from_node_id}")
+            print(f"[Mindmap Debug]     to_node_id={arrow.to_node_id}")
+            print(f"[Mindmap Debug]     label={arrow.label}")
+    else:
+        print(f"[Mindmap Debug] WARNING: No arrows found for this paper!")
+
     return {'data': arrows}
