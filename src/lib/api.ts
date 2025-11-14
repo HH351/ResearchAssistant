@@ -6,6 +6,19 @@
 // API基础配置
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8006';
 
+const ABSOLUTE_URL_PATTERN = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
+
+export const resolveApiAssetUrl = (url?: string | null): string | null => {
+  if (!url) {
+    return null;
+  }
+  if (ABSOLUTE_URL_PATTERN.test(url)) {
+    return url;
+  }
+  const normalizedPath = url.startsWith('/') ? url : `/${url}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+};
+
 // API错误类
 export class APIError extends Error {
   constructor(
@@ -172,6 +185,7 @@ export interface Paper {
   citation_count?: number;
   pdf_url?: string;
   pdf_storage_url?: string;
+  effective_pdf_url?: string | null;
   semantic_scholar_id?: string;
   created_at: string;
   updated_at: string;
@@ -230,6 +244,11 @@ export interface IdeaCard {
   updated_at: string;
 }
 
+const normalizePaper = (paper: Paper): Paper => ({
+  ...paper,
+  effective_pdf_url: resolveApiAssetUrl(paper.effective_pdf_url),
+});
+
 // 认证API
 export const authAPI = {
   // 获取当前用户
@@ -273,23 +292,32 @@ export const paperAPI = {
     api.post('/papers/search', { query, limit, offset }),
   
   // 创建论文
-  create: (data: Partial<Paper>): Promise<Paper> =>
-    api.post('/papers/', data),
+  create: async (data: Partial<Paper>): Promise<Paper> => {
+    const paper = await api.post<Paper>('/papers/', data);
+    return normalizePaper(paper);
+  },
   
   // 获取论文详情
-  get: (id: string): Promise<Paper> =>
-    api.get(`/papers/${id}`),
+  get: async (id: string): Promise<Paper> => {
+    const paper = await api.get<Paper>(`/papers/${id}`);
+    return normalizePaper(paper);
+  },
   
   // 列出工作空间的论文
-  listByWorkspace: (workspaceId: string): Promise<{ data: Paper[] }> =>
-    api.get(`/papers/workspace/${workspaceId}`),
+  listByWorkspace: async (workspaceId: string): Promise<{ data: Paper[] }> => {
+    const result = await api.get<{ data: Paper[] }>(`/papers/workspace/${workspaceId}`);
+    return {
+      ...result,
+      data: (result.data || []).map(normalizePaper),
+    };
+  },
   
   // 删除论文
   delete: (id: string): Promise<void> =>
     api.delete(`/papers/${id}`),
 
   // 上传论文PDF文件
-  upload: (workspaceId: string, files: File[]): Promise<{
+  upload: async (workspaceId: string, files: File[]): Promise<{
     uploaded_count: number;
     failed_count: number;
     papers: Paper[];
@@ -299,11 +327,17 @@ export const paperAPI = {
     formData.append('workspace_id', workspaceId);
     files.forEach(file => formData.append('files', file));
 
-    return api.post('/papers/upload', formData, {
-      headers: {
-        // 不要设置 Content-Type，让浏览器自动设置（包含boundary）
-      },
-    });
+    const response = await api.post<{
+      uploaded_count: number;
+      failed_count: number;
+      papers: Paper[];
+      errors: Array<{filename: string; error: string}>;
+    }>('/papers/upload', formData);
+
+    return {
+      ...response,
+      papers: (response.papers || []).map(normalizePaper),
+    };
   },
 };
 

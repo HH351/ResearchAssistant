@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useMindmapState } from '../hooks/useMindmapState';
@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { paperAPI, mindmapAPI, sessionAPI, chatAPI } from '../lib/api';
+import { paperAPI, mindmapAPI, sessionAPI, chatAPI, API_BASE_URL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { MindmapNode, MindmapSummary, MindmapArrow } from '../types';
 
@@ -61,9 +61,89 @@ export default function PaperReadingPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.0);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const pdfContainerRef = useCallback((node: HTMLElement | null) => {
-    // Handle PDF container ref if needed
-  }, []);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  // Fetch PDF as base64 JSON to avoid IDM interception (inspired by ParseAgent)
+  useEffect(() => {
+    let cancelled = false;
+    let blobUrl: string | null = null;
+
+    const fetchPdfBlob = async () => {
+      if (!pdfUrl) {
+        setPdfBlobUrl(null);
+        setPdfLoading(false);
+        setPdfError(null);
+        return;
+      }
+
+      setPdfLoading(true);
+      setPdfError(null);
+
+      try {
+        // Fetch JSON response { data: base64 }
+        // IDM sees application/json, not PDF - won't intercept
+        const response = await fetch(pdfUrl, {
+          cache: 'no-store',
+          credentials: 'include',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+          }
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const json = await response.json();
+        const base64Data = String(json?.data || '');
+
+        if (!base64Data) {
+          throw new Error('No PDF data in response');
+        }
+
+        if (cancelled) return;
+
+        // Decode base64 in browser (IDM can't see this)
+        const binaryString = atob(base64Data);
+        const bytes = new Uint8Array(binaryString.length);
+        for (let i = 0; i < binaryString.length; i++) {
+          bytes[i] = binaryString.charCodeAt(i);
+        }
+
+        // Create blob from decoded bytes
+        const blob = new Blob([bytes.buffer], { type: 'application/pdf' });
+        blobUrl = URL.createObjectURL(blob);
+        setPdfBlobUrl(blobUrl);
+        setPdfError(null);
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load PDF:', error);
+          setPdfError(error instanceof Error ? error.message : '加载PDF失败');
+        }
+      } finally {
+        if (!cancelled) {
+          setPdfLoading(false);
+        }
+      }
+    };
+
+    fetchPdfBlob();
+
+    return () => {
+      cancelled = true;
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [pdfUrl]);
+
+  // Memoize PDF source to prevent unnecessary reloads
+  const pdfSource = useMemo(() => {
+    if (!pdfBlobUrl) return null;
+    return { url: pdfBlobUrl };
+  }, [pdfBlobUrl]);
 
   // PDF document load success handler
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
@@ -672,52 +752,59 @@ export default function PaperReadingPage() {
           </div>
 
           {/* PDF render area */}
-          <div
-            ref={pdfContainerRef}
-            className="flex-1 overflow-auto p-4 flex flex-col items-center"
-          >
+          <div className="flex-1 overflow-auto p-4 flex flex-col items-center">
             {pdfUrl ? (
-              <Document
-                file={pdfUrl}
-                onLoadSuccess={onDocumentLoadSuccess}
-                loading={<div className="text-small text-neutral-500">Loading PDF...</div>}
-                error={<div className="text-small text-red-500">Failed to load PDF</div>}
-              >
-                <div className="relative">
-                  <Page
-                    pageNumber={currentPage}
-                    scale={scale}
-                    renderTextLayer={true}
-                    renderAnnotationLayer={false}
-                  />
-                  
-                  {/* Highlight overlay */}
-                  {hasCoordinates && highlightBoxes
-                    .filter(box => box.page === currentPage && box.nodeId === selectedNodeId)
-                    .map((box, index) => {
-                      const [xMin, yMin, xMax, yMax] = box.bbox;
-                      return (
-                        <div
-                          key={index}
-                          onClick={() => handleHighlightClick(box.nodeId)}
-                          style={{
-                            position: 'absolute',
-                            left: `${xMin * scale}px`,
-                            top: `${yMin * scale}px`,
-                            width: `${(xMax - xMin) * scale}px`,
-                            height: `${(yMax - yMin) * scale}px`,
-                            backgroundColor: 'rgba(255, 215, 0, 0.3)',
-                            border: '2px solid #FFD700',
-                            cursor: 'pointer',
-                            pointerEvents: 'auto',
-                            transition: 'all 0.2s ease',
-                          }}
-                          className="hover:bg-yellow-400/40"
-                        />
-                      );
-                    })}
+              pdfLoading ? (
+                <div className="flex-1 flex items-center justify-center">
+                  <div className="text-small text-neutral-500">Loading PDF...</div>
                 </div>
-              </Document>
+              ) : pdfError ? (
+                <div className="flex-1 flex items-center justify-center">
+                  <div className="text-small text-red-500">{pdfError}</div>
+                </div>
+              ) : pdfSource ? (
+                <Document
+                  file={pdfSource}
+                  onLoadSuccess={onDocumentLoadSuccess}
+                  loading={<div className="text-small text-neutral-500">Rendering PDF...</div>}
+                  error={<div className="text-small text-red-500">Failed to render PDF</div>}
+                >
+                  <div className="relative">
+                    <Page
+                      pageNumber={currentPage}
+                      scale={scale}
+                      renderTextLayer={false}
+                      renderAnnotationLayer={false}
+                    />
+
+                    {/* Highlight overlay */}
+                    {hasCoordinates && highlightBoxes
+                      .filter(box => box.page === currentPage && box.nodeId === selectedNodeId)
+                      .map((box, index) => {
+                        const [xMin, yMin, xMax, yMax] = box.bbox;
+                        return (
+                          <div
+                            key={index}
+                            onClick={() => handleHighlightClick(box.nodeId)}
+                            style={{
+                              position: 'absolute',
+                              left: `${xMin * scale}px`,
+                              top: `${yMin * scale}px`,
+                              width: `${(xMax - xMin) * scale}px`,
+                              height: `${(yMax - yMin) * scale}px`,
+                              backgroundColor: 'rgba(255, 215, 0, 0.3)',
+                              border: '2px solid #FFD700',
+                              cursor: 'pointer',
+                              pointerEvents: 'auto',
+                              transition: 'all 0.2s ease',
+                            }}
+                            className="hover:bg-yellow-400/40"
+                          />
+                        );
+                      })}
+                  </div>
+                </Document>
+              ) : null
             ) : (
               <div className="flex-1 flex items-center justify-center">
                 <div className="text-center">

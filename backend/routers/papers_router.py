@@ -1,12 +1,13 @@
 import os
 import re
 import uuid
+import base64
 from datetime import datetime
 from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 import sys
 sys.path.append('..')
@@ -312,7 +313,7 @@ async def get_pdf(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """获取论文PDF文件"""
+    """获取论文PDF文件（返回base64编码的JSON以绕过IDM拦截）"""
     paper = db.query(Paper).filter(Paper.id == paper_id).first()
 
     if not paper:
@@ -347,8 +348,23 @@ async def get_pdf(
             detail="PDF文件不存在"
         )
 
-    return FileResponse(
-        path=pdf_path,
-        media_type="application/pdf",
-        filename=pdf_path.name
+    # 读取PDF文件并转换为base64
+    try:
+        with open(pdf_path, "rb") as f:
+            pdf_bytes = f.read()
+        pdf_base64 = base64.b64encode(pdf_bytes).decode('utf-8')
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"读取PDF文件失败: {str(e)}"
+        )
+
+    # 返回JSON格式（Content-Type: application/json，IDM不会拦截）
+    return JSONResponse(
+        content={"data": pdf_base64},
+        headers={
+            "Cache-Control": "public, max-age=31536000",
+            "Access-Control-Allow-Origin": "http://localhost:5173",
+            "Access-Control-Allow-Credentials": "true",
+        }
     )
