@@ -10,7 +10,6 @@ import ReactFlow, {
   Edge,
   Background,
   Controls,
-  MarkerType,
   ReactFlowInstance,
 } from 'reactflow';
 import {
@@ -45,6 +44,170 @@ pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.vers
 
 const nodeTypes = {
   custom: CustomNode,
+};
+
+type BoundingBox = [number, number, number, number];
+
+type HighlightBox = {
+  nodeId: string;
+  page: number;
+  bbox: BoundingBox;
+};
+
+type ParsedBoundingBox = {
+  page?: number;
+  bbox: BoundingBox;
+};
+
+const ensureOrderedBounds = (values: number[]): BoundingBox | null => {
+  if (values.length !== 4 || values.some(value => !Number.isFinite(value))) {
+    return null;
+  }
+  const [x1, y1, x2, y2] = values as BoundingBox;
+  return [
+    Math.min(x1, x2),
+    Math.min(y1, y2),
+    Math.max(x1, x2),
+    Math.max(y1, y2),
+  ];
+};
+
+const normalizeBoundingBox = (box: any): BoundingBox | null => {
+  if (box == null) {
+    return null;
+  }
+
+  if (typeof box === 'string') {
+    try {
+      const parsed = JSON.parse(box);
+      return normalizeBoundingBox(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  if (Array.isArray(box)) {
+    if (box.length === 4) {
+      const values = box.map(value => Number(value));
+      return ensureOrderedBounds(values);
+    }
+    // Nested arrays (multiple boxes) are handled by extractBoundingBoxes
+    return null;
+  }
+
+  if (typeof box === 'object') {
+    const typedBox = box as Record<string, any>;
+
+    const cornerKeySets = [
+      ['x_min', 'y_min', 'x_max', 'y_max'],
+      ['x1', 'y1', 'x2', 'y2'],
+      ['left', 'top', 'right', 'bottom'],
+    ] as const;
+
+    for (const keys of cornerKeySets) {
+      const values = keys.map(key => Number(typedBox[key]));
+      const normalized = ensureOrderedBounds(values);
+      if (normalized) {
+        return normalized;
+      }
+    }
+
+    const rectKeySets = [
+      ['x', 'y', 'width', 'height'],
+      ['left', 'top', 'width', 'height'],
+    ] as const;
+
+    for (const keys of rectKeySets) {
+      const [xKey, yKey, widthKey, heightKey] = keys;
+      const x = Number(typedBox[xKey]);
+      const y = Number(typedBox[yKey]);
+      const width = Number(typedBox[widthKey]);
+      const height = Number(typedBox[heightKey]);
+      if ([x, y, width, height].every(value => Number.isFinite(value))) {
+        return ensureOrderedBounds([x, y, x + width, y + height]);
+      }
+    }
+
+    if ('box' in typedBox) {
+      return normalizeBoundingBox(typedBox.box);
+    }
+  }
+
+  return null;
+};
+
+const extractBoundingBoxes = (boxData: any, fallbackPage?: number): ParsedBoundingBox[] => {
+  if (boxData == null) {
+    return [];
+  }
+
+  if (typeof boxData === 'string') {
+    try {
+      const parsed = JSON.parse(boxData);
+      return extractBoundingBoxes(parsed, fallbackPage);
+    } catch {
+      return [];
+    }
+  }
+
+  if (Array.isArray(boxData)) {
+    const isNestedArray = Array.isArray(boxData[0]);
+    if (isNestedArray) {
+      return boxData
+        .map(entry => normalizeBoundingBox(entry))
+        .filter((bbox): bbox is BoundingBox => !!bbox)
+        .map(bbox => ({ page: fallbackPage, bbox }));
+    }
+
+    const normalized = normalizeBoundingBox(boxData);
+    return normalized ? [{ page: fallbackPage, bbox: normalized }] : [];
+  }
+
+  if (typeof boxData === 'object') {
+    const typed = boxData as Record<string, any>;
+    const numericEntries = Object.entries(typed).filter(
+      ([key, value]) => !Number.isNaN(Number(key)) && value != null
+    );
+
+    if (numericEntries.length > 0) {
+      const boxes: ParsedBoundingBox[] = [];
+      numericEntries.forEach(([key, value]) => {
+        const page = Number(key);
+        if (Array.isArray(value) && Array.isArray(value[0])) {
+          value.forEach(entry => {
+            const normalized = normalizeBoundingBox(entry);
+            if (normalized) {
+              boxes.push({ page, bbox: normalized });
+            }
+          });
+        } else {
+          const normalized = normalizeBoundingBox(value);
+          if (normalized) {
+            boxes.push({ page, bbox: normalized });
+          }
+        }
+      });
+
+      if (boxes.length > 0) {
+        return boxes;
+      }
+    }
+
+    const nestedKeys = ['bbox', 'bounding_box', 'boxes', 'coordinates'];
+    for (const nestedKey of nestedKeys) {
+      if (nestedKey in typed) {
+        const nestedBoxes = extractBoundingBoxes(typed[nestedKey], fallbackPage);
+        if (nestedBoxes.length > 0) {
+          return nestedBoxes;
+        }
+      }
+    }
+
+    const normalized = normalizeBoundingBox(boxData);
+    return normalized ? [{ page: fallbackPage, bbox: normalized }] : [];
+  }
+
+  return [];
 };
 
 export default function PaperReadingPage() {
@@ -246,8 +409,49 @@ export default function PaperReadingPage() {
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
   // Highlight state
-  const [highlightBoxes, setHighlightBoxes] = useState<any[]>([]);
+  const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  // Generate highlight boxes from mindmap data when it loads
+  useEffect(() => {
+    if (!mindmapData || mindmapData.length === 0) {
+      setHighlightBoxes([]);
+      setHasCoordinates(false);
+      return;
+    }
+
+    const boxes = mindmapData.flatMap(node => {
+      const nodeId = node.node_id || node.id;
+      const fallbackPage = Number(node.page_number);
+      const parsedBoxes = extractBoundingBoxes(
+        node.bounding_box,
+        Number.isFinite(fallbackPage) ? fallbackPage : undefined
+      );
+
+      if (parsedBoxes.length === 0) {
+        return [];
+      }
+
+      return parsedBoxes
+        .map(({ page, bbox }) => {
+          const resolvedPage = Number(
+            page ?? (Number.isFinite(fallbackPage) ? fallbackPage : undefined)
+          );
+          if (!Number.isFinite(resolvedPage)) {
+            return null;
+          }
+          return {
+            nodeId,
+            page: resolvedPage,
+            bbox,
+          };
+        })
+        .filter((entry): entry is HighlightBox => entry !== null);
+    });
+
+    setHighlightBoxes(boxes);
+    setHasCoordinates(boxes.length > 0);
+  }, [mindmapData]);
 
 
   // Update React Flow nodes and edges when mindmap data or collapse state changes
@@ -415,8 +619,14 @@ export default function PaperReadingPage() {
     if (mindmapNode) {
       setSelectedNode(mindmapNode);
       setSelectedNodeId(mindmapNode.node_id || mindmapNode.id);
+
+      // Auto-navigate to PDF page if the node has a page number
+      if (mindmapNode.page_number && numPages) {
+        const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
+        setCurrentPage(targetPage);
+      }
     }
-  }, [mindmapData]);
+  }, [mindmapData, numPages]);
 
   // Load paper data
   useEffect(() => {
@@ -457,10 +667,6 @@ export default function PaperReadingPage() {
       // Load mindmap arrows from FastAPI
       const arrowsResult = await mindmapAPI.getArrows(id!);
       setArrows(arrowsResult.data || []);
-
-      // Check if nodes have coordinates
-      const hasCoords = nodesData?.some(node => node.position_x !== null && node.position_y !== null);
-      setHasCoordinates(!!hasCoords);
 
     } catch (error) {
       console.error('Error loading mindmap data:', error);
