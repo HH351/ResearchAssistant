@@ -5,6 +5,7 @@ import { useMindmapState } from '../hooks/useMindmapState';
 import { calculateNodePositions, getVisibleNodes } from '../lib/mindmapLayout';
 import CustomNode from '../components/mindmap/CustomNode';
 import { MindmapControls } from '../components/mindmap/MindmapControls';
+import { SummaryButtons } from '../components/SummaryButtons';
 import ReactFlow, {
   Node,
   Edge,
@@ -415,6 +416,10 @@ export default function PaperReadingPage() {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const chatContainerRef = useRef<HTMLDivElement>(null);
+
+  // Summary state
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryActiveStyle, setSummaryActiveStyle] = useState<'blog' | 'beginner' | 'professional' | null>(null);
 
   // Highlight state
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
@@ -980,6 +985,182 @@ export default function PaperReadingPage() {
     }
   };
 
+  // Handle summary generation with SSE streaming
+  const handleSummarize = async (style: 'blog' | 'beginner' | 'professional') => {
+    if (summaryLoading) return;
+
+    setSummaryLoading(true);
+    setSummaryActiveStyle(style);
+
+    // Extract content based on scope
+    let textToSummarize = '';
+    const extractNodeContent = (nodeId: string, visited: Set<string> = new Set()): string => {
+      if (visited.has(nodeId)) return '';
+      visited.add(nodeId);
+
+      const node = mindmapData.find(n => (n.node_id || n.id) === nodeId);
+      if (!node) return '';
+
+      let content = node.content || node.summary || '';
+
+      // Get children content recursively
+      const children = mindmapData.filter(n => n.parent_node_id === nodeId);
+      for (const child of children) {
+        content += ' ' + extractNodeContent(child.node_id || child.id, visited);
+      }
+
+      return content;
+    };
+
+    if (selectedNodeId) {
+      // Summarize selected node and its children
+      textToSummarize = extractNodeContent(selectedNodeId);
+    } else {
+      // Summarize full paper - concatenate all mindmap nodes
+      textToSummarize = mindmapData
+        .map(node => node.content || node.summary || '')
+        .filter(content => content.length > 0)
+        .join(' ');
+    }
+
+    // Add user message indicating summary request
+    const scopeText = selectedNodeId ? '当前选中内容' : '全文';
+    const styleText = style === 'blog' ? '博客风格' : style === 'beginner' ? '小白风格' : '专业风格';
+    const userMessage = {
+      role: 'user',
+      content: `请用${styleText}总结${scopeText}`
+    };
+    setChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '' }]);
+
+    try {
+      // Create SSE connection
+      const userId = getOrCreateUserId();
+      const response = await fetch(`${API_BASE_URL}/api/v1/summary`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Cookie': `userId=${userId}`
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          text: textToSummarize,
+          style: style,
+          node_id: selectedNodeId,
+          paper_id: id
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      if (!response.body) {
+        throw new Error('Response body is null');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let currentEvent = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          // Parse event type
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7).trim();
+          }
+          // Parse data based on current event type
+          else if (line.startsWith('data: ')) {
+            const data = line.slice(6);
+            try {
+              const parsed = JSON.parse(data);
+
+              if (currentEvent === 'status') {
+                // Status updates (optional: show in UI)
+                console.log('📌 Status:', parsed.message);
+              } else if (currentEvent === 'chunk') {
+                // Update assistant message with new chunk
+                setChatMessages(prev => {
+                  const lastMessage = prev[prev.length - 1];
+                  if (lastMessage && lastMessage.role === 'assistant') {
+                    const updatedMessage = {
+                      ...lastMessage,
+                      content: lastMessage.content + (parsed.text || '')
+                    };
+                    return [...prev.slice(0, -1), updatedMessage];
+                  }
+                  return prev;
+                });
+              } else if (currentEvent === 'complete') {
+                console.log('✅ Summary complete:', parsed.metadata);
+                // Optionally update with full summary if needed
+                if (parsed.summary) {
+                  setChatMessages(prev => {
+                    const lastMessage = prev[prev.length - 1];
+                    if (lastMessage && lastMessage.role === 'assistant') {
+                      // Only update if content is incomplete
+                      if (!lastMessage.content || lastMessage.content.length < parsed.summary.length) {
+                        const updatedMessage = {
+                          ...lastMessage,
+                          content: parsed.summary
+                        };
+                        return [...prev.slice(0, -1), updatedMessage];
+                      }
+                    }
+                    return prev;
+                  });
+                }
+              } else if (currentEvent === 'error') {
+                throw new Error(parsed.message || 'Summary generation failed');
+              }
+            } catch (e) {
+              if (e instanceof Error && e.message.includes('Summary generation failed')) {
+                throw e;
+              }
+              console.warn('Failed to parse SSE data:', data, e);
+            }
+          }
+        }
+      }
+
+    } catch (error) {
+      console.error('Error generating summary:', error);
+      setChatMessages(prev => {
+        const lastMessage = prev[prev.length - 1];
+        if (lastMessage && lastMessage.role === 'assistant') {
+          const updatedMessage = {
+            ...lastMessage,
+            content: `生成摘要时出错: ${error instanceof Error ? error.message : '未知错误'}`
+          };
+          return [...prev.slice(0, -1), updatedMessage];
+        }
+        return prev;
+      });
+    } finally {
+      setSummaryLoading(false);
+      setSummaryActiveStyle(null);
+    }
+  };
+
+  // Helper function to get userId
+  function getOrCreateUserId(): string {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [name, value] = cookie.trim().split('=');
+      if (name === 'userId') {
+        return decodeURIComponent(value);
+      }
+    }
+    return '0000000'; // Development default
+  }
+
   if (loading) {
     return (
       <div className="h-screen bg-neutral-50 flex items-center justify-center">
@@ -1472,6 +1653,16 @@ export default function PaperReadingPage() {
                   ))
                 )}
               </div>
+
+              {/* Summary Buttons */}
+              {chatMode === 'qa' && !chatCollapsed && (
+                <SummaryButtons
+                  onSummarize={handleSummarize}
+                  disabled={chatLoading || summaryLoading}
+                  loading={summaryLoading}
+                  activeStyle={summaryActiveStyle}
+                />
+              )}
 
               {/* Input box */}
               <div className={`border-t border-neutral-200 p-4 shrink-0 ${

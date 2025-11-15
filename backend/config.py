@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     MIND_API_MAX_RETRIES: int = 3
     MIND_API_MAX_CONCURRENT: int = 2  # 并发请求限制
 
+    # Summary API 配置 (外部summary服务)
+    SUMMARY_API_HOST: str = "localhost"
+    SUMMARY_API_PORT: int = 8000
+
     # CORS配置
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 
