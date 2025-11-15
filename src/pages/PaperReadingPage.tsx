@@ -12,6 +12,7 @@ import ReactFlow, {
   Controls,
   ReactFlowInstance,
 } from 'reactflow';
+import type { Viewport } from 'reactflow';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -29,6 +30,7 @@ import {
   PanelLeftOpen,
   User,
   Bot,
+  Loader2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -45,6 +47,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.vers
 const nodeTypes = {
   custom: CustomNode,
 };
+
+// Node dimensions are now handled by ReactFlow's built-in fitView
 
 type BoundingBox = [number, number, number, number];
 
@@ -324,7 +328,11 @@ export default function PaperReadingPage() {
   const [selectedNode, setSelectedNode] = useState<MindmapNode | null>(null);
   const [hasCoordinates, setHasCoordinates] = useState(false);
   const [mindmapCollapsed, setMindmapCollapsed] = useState(false);
+  const [mindmapLoading, setMindmapLoading] = useState(false);
+  const [mindmapError, setMindmapError] = useState<string | null>(null);
   const mindmapWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [mindmapViewportWidth, setMindmapViewportWidth] = useState<number>(1200);
+  const [mindmapViewportHeight, setMindmapViewportHeight] = useState<number>(600);
   const initialCollapseAppliedRef = useRef(false);
 
   // New mindmap state management
@@ -469,8 +477,7 @@ export default function PaperReadingPage() {
       return;
     }
 
-    const viewportWidth = mindmapWrapperRef.current?.clientWidth ?? 1200;
-    const nodesWithPositions = calculateNodePositions(visibleMindmapNodes, viewportWidth);
+    const nodesWithPositions = calculateNodePositions(visibleMindmapNodes, mindmapViewportWidth);
     const visibleNodeIds = new Set(nodesWithPositions.map(n => n.node_id || n.id));
 
     const newNodes: Node[] = nodesWithPositions.map(node => {
@@ -567,44 +574,110 @@ export default function PaperReadingPage() {
 
     setNodes(newNodes);
     setEdges(allEdges);
-  }, [mindmapData, arrows, collapsedNodes]);
+  }, [mindmapData, arrows, collapsedNodes, handleNodeToggle, mindmapViewportWidth]);
+
+  const fitMindmapToView = useCallback(
+    (delay = 0) => {
+      if (!reactFlowInstance || nodes.length === 0) {
+        return;
+      }
+
+      const performFit = () => {
+        // Use ReactFlow's built-in fitView method for optimal centering and scaling
+        reactFlowInstance.fitView({
+          padding: 0.1, // 10% padding around the content
+          duration: 400, // Smooth animation
+          maxZoom: 2.5,
+          minZoom: 0.2,
+        });
+
+        // Update our zoom state to match the new viewport
+        const viewport = reactFlowInstance.getViewport();
+        setZoom(viewport.zoom);
+      };
+
+      if (delay > 0) {
+        setTimeout(performFit, delay);
+      } else {
+        requestAnimationFrame(performFit);
+      }
+    },
+    [nodes, reactFlowInstance, setZoom]
+  );
 
   // Keep React Flow view fitted to current nodes for cleaner layout
   useEffect(() => {
-    if (!reactFlowInstance || nodes.length === 0) {
+    fitMindmapToView();
+  }, [nodes, fitMindmapToView]);
+
+  // Re-fit view when chat or mindmap panel is collapsed/expanded
+  useEffect(() => {
+    if (!mindmapCollapsed) {
+      fitMindmapToView(350);
+    }
+  }, [chatCollapsed, mindmapCollapsed, fitMindmapToView]);
+
+  // Monitor container size changes with ResizeObserver
+  useEffect(() => {
+    if (!mindmapWrapperRef.current) {
       return;
     }
 
-    const frame = requestAnimationFrame(() => {
-      reactFlowInstance.fitView({
-        padding: 0.25,
-        includeHiddenNodes: false,
-        duration: 400,
-        minZoom: 0.15,
-        maxZoom: 2.5,
-      });
-      const { zoom } = reactFlowInstance.getViewport();
-      setZoom(zoom);
+    const element = mindmapWrapperRef.current;
+
+    const updateViewportSize = () => {
+      const rect = element.getBoundingClientRect();
+      if (!rect.width || !rect.height) {
+        return;
+      }
+      setMindmapViewportWidth(rect.width);
+      setMindmapViewportHeight(rect.height);
+    };
+
+    updateViewportSize();
+
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const resizeObserver = new ResizeObserver(() => {
+      updateViewportSize();
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => fitMindmapToView(), 100);
     });
 
-    return () => cancelAnimationFrame(frame);
-  }, [nodes, reactFlowInstance, setZoom]);
+    resizeObserver.observe(element);
+
+    return () => {
+      clearTimeout(timeoutId);
+      resizeObserver.disconnect();
+    };
+  }, [fitMindmapToView]);
 
   // Apply zoom level changes triggered from MindmapControls
+  // Only update viewport when zoomLevel is changed by our controls (not by ReactFlow Controls)
   useEffect(() => {
     if (!reactFlowInstance) {
       return;
     }
     const currentViewport = reactFlowInstance.getViewport();
-    reactFlowInstance.setViewport(
-      { ...currentViewport, zoom: zoomLevel },
-      { duration: 200 }
-    );
+    // Only update if there's a significant difference (to avoid conflicts with ReactFlow Controls)
+    if (Math.abs(currentViewport.zoom - zoomLevel) > 0.01) {
+      reactFlowInstance.setViewport(
+        { ...currentViewport, zoom: zoomLevel },
+        { duration: 200 }
+      );
+    }
   }, [zoomLevel, reactFlowInstance]);
 
   const handleReactFlowInit = useCallback((instance: ReactFlowInstance) => {
     setReactFlowInstance(instance);
-  }, []);
+    fitMindmapToView(100);
+  }, [fitMindmapToView]);
+
+  const handleViewportChange = useCallback((_: any, viewport: Viewport) => {
+    if (viewport && typeof viewport.zoom === 'number') {
+      // Update our zoom state to match ReactFlow's internal state
+      setZoom(viewport.zoom);
+    }
+  }, [setZoom]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -612,6 +685,43 @@ export default function PaperReadingPage() {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
   }, [chatMessages]);
+
+  const loadPaper = useCallback(async () => {
+    if (!id) return;
+    try {
+      const paper = await paperAPI.get(id);
+      setPaper(paper);
+      setPdfUrl(paper.effective_pdf_url);
+    } catch (error) {
+      console.error('Error loading paper:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  const loadMindmapData = useCallback(async () => {
+    if (!id) return;
+    setMindmapLoading(true);
+    setMindmapError(null);
+    try {
+      const nodesData = await mindmapAPI.getNodes(id);
+      const summariesResult = await mindmapAPI.getSummaries(id);
+      const arrowsResult = await mindmapAPI.getArrows(id);
+
+      setMindmapData(nodesData || []);
+      setSummaries(summariesResult.data || []);
+      setArrows(arrowsResult.data || []);
+    } catch (error) {
+      console.error('Error loading mindmap data:', error);
+      setMindmapData([]);
+      setSummaries([]);
+      setArrows([]);
+      setMindmapError('加载思维导图失败，请稍后重试');
+      toast.error('加载思维导图失败，请稍后重试。');
+    } finally {
+      setMindmapLoading(false);
+    }
+  }, [id]);
 
   // Handle node click
   const onNodeClick = useCallback((event: React.MouseEvent, node: Node) => {
@@ -633,45 +743,14 @@ export default function PaperReadingPage() {
     if (id) {
       loadPaper();
     }
-  }, [id]);
-
-  const loadPaper = async () => {
-    try {
-      const paper = await paperAPI.get(id!);
-      setPaper(paper);
-      setPdfUrl(paper.effective_pdf_url);
-    } catch (error) {
-      console.error('Error loading paper:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [id, loadPaper]);
 
   // Load mindmap data
   useEffect(() => {
     if (id) {
       loadMindmapData();
     }
-  }, [id]);
-
-  const loadMindmapData = async () => {
-    try {
-      // Load mindmap nodes from FastAPI
-      const nodesData = await mindmapAPI.getNodes(id!);
-      setMindmapData(nodesData || []);
-
-      // Load mindmap summaries from FastAPI
-      const summariesResult = await mindmapAPI.getSummaries(id!);
-      setSummaries(summariesResult.data || []);
-
-      // Load mindmap arrows from FastAPI
-      const arrowsResult = await mindmapAPI.getArrows(id!);
-      setArrows(arrowsResult.data || []);
-
-    } catch (error) {
-      console.error('Error loading mindmap data:', error);
-    }
-  };
+  }, [id, loadMindmapData]);
 
   // Load sessions
   const loadSessions = useCallback(async () => {
@@ -1050,8 +1129,8 @@ export default function PaperReadingPage() {
 
             {/* Mindmap content */}
             <div
-              className={`mindmap-content-wrapper pt-12 ${
-                mindmapCollapsed ? 'mindmap-content-collapsed' : 'mindmap-content-expanded'
+              className={`pt-12 h-full ${
+                mindmapCollapsed ? 'hidden' : 'block'
               }`}
             >
               {mindmapData.length > 0 ? (
@@ -1072,6 +1151,7 @@ export default function PaperReadingPage() {
                     nodesDraggable={false}
                     onNodeClick={onNodeClick}
                     onInit={handleReactFlowInit}
+                    onMove={handleViewportChange}
                     minZoom={0.2}
                     maxZoom={2.5}
                     defaultEdgeOptions={{
@@ -1079,16 +1159,32 @@ export default function PaperReadingPage() {
                       animated: false,
                       style: { stroke: '#94a3b8', strokeWidth: 2, strokeLinecap: 'round' },
                     }}
-                    fitView
                     className="bg-neutral-50"
                   >
-                    <Controls showZoom={false} showFitView={false} showInteractive={false} />
+                    <Controls showZoom={true} showFitView={true} showInteractive={false} />
                     <Background />
                   </ReactFlow>
                 </div>
               ) : (
-                <div className="h-full flex items-center justify-center">
-                  <p className="text-small text-neutral-400">Loading mindmap data...</p>
+                <div className="h-full flex flex-col items-center justify-center space-y-3 text-center px-4">
+                  {mindmapLoading ? (
+                    <>
+                      <Loader2 className="w-5 h-5 text-neutral-400 animate-spin" />
+                      <p className="text-small text-neutral-500">正在加载思维导图...</p>
+                    </>
+                  ) : mindmapError ? (
+                    <>
+                      <p className="text-small text-neutral-500">{mindmapError}</p>
+                      <button
+                        onClick={() => loadMindmapData()}
+                        className="px-3 py-1 text-xs rounded bg-neutral-900 text-white hover:bg-neutral-800 transition"
+                      >
+                        重新加载
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-small text-neutral-400">暂无思维导图数据</p>
+                  )}
                 </div>
               )}
 
