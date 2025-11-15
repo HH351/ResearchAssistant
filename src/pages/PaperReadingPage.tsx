@@ -488,6 +488,7 @@ export default function PaperReadingPage() {
         id: nodeId,
         type: 'custom',
         position: node.position,
+        selected: selectedNodeId === nodeId, // Explicitly set selected state
         data: {
           title: node.title,
           summary: node.summary || '',
@@ -497,6 +498,26 @@ export default function PaperReadingPage() {
           hasChildren,
           isCollapsed: collapsedNodes.has(nodeId),
           onCollapse: () => handleNodeToggle(nodeId),
+          onClick: () => {
+            // Handle click within custom node
+            const mindmapNode = mindmapData.find(n => n.node_id === nodeId || n.id === nodeId);
+            if (mindmapNode) {
+              // Toggle selection
+              if (selectedNodeId === nodeId) {
+                setSelectedNode(null);
+                setSelectedNodeId(null);
+              } else {
+                setSelectedNode(mindmapNode);
+                setSelectedNodeId(nodeId);
+
+                // Auto-navigate to PDF page if the node has a page number
+                if (mindmapNode.page_number && numPages) {
+                  const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
+                  setCurrentPage(targetPage);
+                }
+              }
+            }
+          },
         },
       };
     });
@@ -574,7 +595,7 @@ export default function PaperReadingPage() {
 
     setNodes(newNodes);
     setEdges(allEdges);
-  }, [mindmapData, arrows, collapsedNodes, handleNodeToggle, mindmapViewportWidth]);
+  }, [mindmapData, arrows, collapsedNodes, handleNodeToggle, mindmapViewportWidth, selectedNodeId, setSelectedNode, setSelectedNodeId, numPages, setCurrentPage]);
 
   const fitMindmapToView = useCallback(
     (delay = 0) => {
@@ -727,16 +748,24 @@ export default function PaperReadingPage() {
   const onNodeClick = useCallback((event: React.MouseEvent, node: Node) => {
     const mindmapNode = mindmapData.find(n => n.node_id === node.id || n.id === node.id);
     if (mindmapNode) {
-      setSelectedNode(mindmapNode);
-      setSelectedNodeId(mindmapNode.node_id || mindmapNode.id);
+      const nodeId = mindmapNode.node_id || mindmapNode.id;
 
-      // Auto-navigate to PDF page if the node has a page number
-      if (mindmapNode.page_number && numPages) {
-        const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
-        setCurrentPage(targetPage);
+      // Toggle selection: if already selected, unselect; otherwise select
+      if (selectedNodeId === nodeId) {
+        setSelectedNode(null);
+        setSelectedNodeId(null);
+      } else {
+        setSelectedNode(mindmapNode);
+        setSelectedNodeId(nodeId);
+
+        // Auto-navigate to PDF page if the node has a page number
+        if (mindmapNode.page_number && numPages) {
+          const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
+          setCurrentPage(targetPage);
+        }
       }
     }
-  }, [mindmapData, numPages]);
+  }, [mindmapData, numPages, selectedNodeId]);
 
   // Load paper data
   useEffect(() => {

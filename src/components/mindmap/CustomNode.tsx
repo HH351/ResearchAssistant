@@ -20,8 +20,10 @@ export const CustomNode = ({ data, selected }: NodeProps) => {
     data.onCollapse?.(data.id);
   }, [data]);
 
-  const handleClick = useCallback(() => {
-    data.onClick?.(data.id);
+  const handleClick = useCallback((e: React.MouseEvent) => {
+    // Prevent event from bubbling to ReactFlow's node click handler
+    e.stopPropagation();
+    data.onClick?.();
   }, [data]);
 
   const truncatedTitle = useMemo(
