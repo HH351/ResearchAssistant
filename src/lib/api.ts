@@ -244,6 +244,20 @@ export interface IdeaCard {
   updated_at: string;
 }
 
+export interface IdeaGenerationTaskResponse {
+  task_id: string;
+  message: string;
+  status_url: string;
+}
+
+export interface IdeaTaskStatus {
+  task_id: string;
+  status: 'pending' | 'running' | 'awaiting_feedback' | 'completed' | 'failed';
+  current_progress?: string;
+  current_ideas?: string;
+  message?: string;
+}
+
 const normalizePaper = (paper: Paper): Paper => ({
   ...paper,
   effective_pdf_url: resolveApiAssetUrl(paper.effective_pdf_url),
@@ -514,31 +528,43 @@ export const sessionAPI = {
 
 // 想法API
 export const ideaAPI = {
-  // 生成想法
+  // 生成想法（基于单篇论文提交任务到Idea API）
   generate: (data: {
-    papers: any[];
-    research_interest?: string;
-  }): Promise<{ data: { ideas: any[] } }> =>
+    paper_id: string;
+    constraints?: string;
+  }): Promise<IdeaGenerationTaskResponse> =>
     api.post('/ideas/generate', data),
-  
+
+  // 查询任务状态
+  getTaskStatus: (taskId: string): Promise<IdeaTaskStatus> =>
+    api.get(`/ideas/tasks/${taskId}`),
+
+  // 提交用户反馈
+  submitFeedback: (taskId: string, feedback: { content: string }): Promise<{
+    task_id: string;
+    message: string;
+    status_url: string;
+  }> =>
+    api.post(`/ideas/tasks/${taskId}/feedback`, { feedback }),
+
   // 新颖性检查
   checkNovelty: (data: {
     idea_title: string;
-    idea_description: string;
+    idea_description?: string;
   }): Promise<{ data: any }> =>
     api.post('/ideas/novelty-check', data),
-  
+
   // 创建想法卡片
   createCard: (data: Partial<IdeaCard>): Promise<IdeaCard> =>
-    api.post('/ideas/cards', data),
-  
+    api.post('/ideas/', data),
+
   // 列出想法卡片
   listCards: (workspaceId: string): Promise<IdeaCard[]> =>
     api.get(`/ideas/cards?workspace_id=${workspaceId}`),
-  
+
   // 删除想法卡片
   deleteCard: (id: string): Promise<void> =>
-    api.delete(`/ideas/cards/${id}`),
+    api.delete(`/ideas/${id}`),
 };
 
 export default api;

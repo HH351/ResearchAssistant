@@ -35,7 +35,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { paperAPI, mindmapAPI, sessionAPI, chatAPI, API_BASE_URL } from '../lib/api';
+import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, API_BASE_URL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { MindmapNode, MindmapSummary, MindmapArrow } from '../types';
 
@@ -541,6 +541,13 @@ export default function PaperReadingPage() {
   const [editingTitle, setEditingTitle] = useState('');
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
+  // Idea generation task state
+  const [ideaTaskId, setIdeaTaskId] = useState<string | null>(null);
+  const [ideaTaskStatus, setIdeaTaskStatus] = useState<any>(null);
+  const [ideaPolling, setIdeaPolling] = useState(false);
+  const [ideaPollingInterval, setIdeaPollingInterval] = useState(2000);
+  const ideaPollingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
   // Summary state
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryActiveStyle, setSummaryActiveStyle] = useState<'blog' | 'beginner' | 'professional' | null>(null);
@@ -955,6 +962,24 @@ export default function PaperReadingPage() {
     }
   }, [currentSessionId, loadChatHistory]);
 
+  // Idea task polling effect
+  useEffect(() => {
+    if (ideaTaskId && ideaPolling) {
+      const timeoutId = setTimeout(() => {
+        pollIdeaTaskStatus();
+      }, ideaPollingInterval);
+
+      ideaPollingTimeoutRef.current = timeoutId;
+
+      return () => {
+        if (ideaPollingTimeoutRef.current) {
+          clearTimeout(ideaPollingTimeoutRef.current);
+        }
+      };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ideaTaskId, ideaPolling, ideaPollingInterval]);
+
   // Handle highlight click
   const handleHighlightClick = (nodeId: string) => {
     const node = mindmapData.find(n => n.node_id === nodeId || n.id === nodeId);
@@ -1037,13 +1062,54 @@ export default function PaperReadingPage() {
     e.preventDefault();
     if (!question.trim() || chatLoading) return;
 
+    const currentQuestion = question;
+    setQuestion('');
+
+    // Handle idea generation mode differently
+    if (chatMode === 'idea_generation') {
+      setChatLoading(true);
+      const userMessage = { role: 'user', content: currentQuestion };
+      setChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '🔄 正在提交想法生成任务...' }]);
+
+      try {
+        // Submit task to Idea API
+        const response = await ideaAPI.generate({
+          paper_id: id!,
+          constraints: currentQuestion,
+        });
+
+        setIdeaTaskId(response.task_id);
+        setIdeaPolling(true);
+        setIdeaPollingInterval(2000);
+
+        setChatMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.role === 'assistant') {
+            return [...prev.slice(0, -1), { ...lastMessage, content: `✅ 任务已提交 (ID: ${response.task_id})\n🔄 正在生成研究想法...` }];
+          }
+          return prev;
+        });
+
+      } catch (error) {
+        console.error('Error generating ideas:', error);
+        setChatMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.role === 'assistant') {
+            return [...prev.slice(0, -1), { ...lastMessage, content: `❌ 错误: ${error instanceof Error ? error.message : '提交任务失败'}` }];
+          }
+          return prev;
+        });
+      } finally {
+        setChatLoading(false);
+      }
+      return;
+    }
+
+    // Normal QA mode
     let sessionId = currentSessionId;
     let isFirstMessage = false;
 
     setChatLoading(true);
-    const currentQuestion = question;
-    setQuestion('');
-
     const userMessage = { role: 'user', content: currentQuestion };
     setChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '' }]);
 
@@ -1106,6 +1172,82 @@ export default function PaperReadingPage() {
       });
     } finally {
       setChatLoading(false);
+    }
+  };
+
+  // Idea task polling logic
+  const pollIdeaTaskStatus = async () => {
+    if (!ideaTaskId) return;
+
+    try {
+      const status = await ideaAPI.getTaskStatus(ideaTaskId);
+      setIdeaTaskStatus(status);
+
+      // Update chat messages with progress
+      setChatMessages(prev => {
+        const lastMessage = prev[prev.length - 1];
+        if (lastMessage && lastMessage.role === 'assistant') {
+          let content = `✅ 任务已提交 (ID: ${ideaTaskId})\n`;
+
+          if (status.status === 'pending') {
+            content += '⏳ 等待处理...';
+          } else if (status.status === 'running') {
+            content += '🔄 正在生成研究想法...\n';
+            if (status.current_progress) {
+              content += `📊 ${status.current_progress}`;
+            }
+          } else if (status.status === 'completed' && status.current_ideas) {
+            content = `✅ 生成完成！\n\n${status.current_ideas}`;
+          } else if (status.status === 'failed') {
+            content = `❌ 生成失败\n${status.message || '未知错误'}`;
+          } else if (status.status === 'awaiting_feedback') {
+            content += '💬 等待反馈...\n';
+            if (status.current_ideas) {
+              content += `\n当前想法：\n${status.current_ideas}`;
+            }
+          }
+
+          return [...prev.slice(0, -1), { ...lastMessage, content }];
+        }
+        return prev;
+      });
+
+      // Stop polling if completed or failed
+      if (status.status === 'completed' || status.status === 'failed') {
+        setIdeaPolling(false);
+        if (ideaPollingTimeoutRef.current) {
+          clearTimeout(ideaPollingTimeoutRef.current);
+        }
+        return;
+      }
+
+      // Pause polling if awaiting_feedback
+      if (status.status === 'awaiting_feedback') {
+        setIdeaPolling(false);
+        return;
+      }
+
+      // Calculate next interval with exponential backoff
+      const nextInterval = calculateIdeaPollingInterval();
+      setIdeaPollingInterval(nextInterval);
+
+    } catch (error) {
+      console.error('Error polling idea task status:', error);
+      setIdeaPolling(false);
+    }
+  };
+
+  const calculateIdeaPollingInterval = (): number => {
+    if (ideaPollingInterval < 8000) {
+      return ideaPollingInterval * 2;
+    } else if (ideaPollingInterval === 8000) {
+      return 10000;
+    } else if (ideaPollingInterval === 10000) {
+      return 15000;
+    } else if (ideaPollingInterval === 15000) {
+      return 20000;
+    } else {
+      return 30000;
     }
   };
 

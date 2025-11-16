@@ -174,8 +174,40 @@ class IdeaCardResponse(BaseModel):
         from_attributes = True
 
 class AIIdeaRequest(BaseModel):
-    papers: List[dict]
-    research_interest: Optional[str] = None
+    """Request model for AI idea generation based on single paper"""
+    paper_id: str  # 单篇论文ID
+    constraints: Optional[str] = None  # 用户输入的约束条件
+
+# ============ Idea Generation Task (InternAgent Integration) ============
+class TaskConfig(BaseModel):
+    """Task configuration for InternAgent idea generation"""
+    task_description: Optional[str] = None  # 由domain拼接成的prompt
+    domain: str  # 研究领域（工作区的title or 文章关键词）
+    background: str  # 背景知识（文章摘要等）
+    constraints: Optional[List[str]] = None  # 约束条件（用户输入信息）
+
+class TaskStatusResponse(BaseModel):
+    """Response for task status polling"""
+    task_id: str
+    status: str  # pending, running, awaiting_feedback, completed, failed
+    current_progress: Optional[str] = None
+    current_ideas: Optional[str] = None  # Generated ideas when awaiting_feedback or completed
+    message: Optional[str] = None
+
+class TaskFeedbackRequest(BaseModel):
+    """Request for submitting user feedback to InternAgent"""
+    task_id: str
+    feedback: dict  # Contains 'content' field with user feedback string
+
+class IdeaGenerationTaskCreate(BaseModel):
+    """Request to generate research ideas via InternAgent"""
+    task_config: TaskConfig
+
+class IdeaGenerationTaskResponse(BaseModel):
+    """Response after submitting idea generation task"""
+    task_id: str
+    message: str
+    status_url: str
 
 class NoveltyCheckRequest(BaseModel):
     idea_title: str

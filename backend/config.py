@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     SEARCH_API_PORT: int = 8066
     DEFAULT_PAPER_COUNT: int = 10
 
+    # Idea API 配置 (研究想法生成服务，参考 Idea_API.md)
+    IDEA_API_HOST: str = "localhost"
+    IDEA_API_PORT: int = 8001
+
     # CORS配置
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 

@@ -126,12 +126,3 @@ The system MUST provide a FastAPI router layer that validates requests before ca
 **Then** search endpoints appear in Swagger UI
 **And** POST /api/v1/search is documented
 **And** GET /api/v1/search/tasks/{task_id} is documented
-
-## REMOVED Requirements
-
-### Requirement: Direct Semantic Scholar API access
-The backend no longer needs direct integration with Semantic Scholar API for paper search.
-
-**Rationale**: The search agent service aggregates multiple sources including Semantic Scholar, eliminating the need for direct integration. The search agent provides a superset of S2 functionality with better results.
-
-**Impact**: `backend/services/search_service.py` will be replaced. Any direct usage of AIServiceClient for search operations will be removed.

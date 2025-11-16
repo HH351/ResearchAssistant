@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Text, DateTime, Boolean, ForeignKey, JSON, Float, CheckConstraint
+from sqlalchemy import Column, String, Integer, Text, DateTime, Boolean, ForeignKey, JSON, Float, CheckConstraint, Enum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database import Base
@@ -225,3 +225,22 @@ class SearchHistory(Base):
     # 关系
     user = relationship("User", backref="search_history")
     workspace = relationship("Workspace", backref="search_history")
+
+
+class IdeaGenerationTask(Base):
+    __tablename__ = "idea_generation_tasks"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    task_id = Column(String(100), unique=True, nullable=False, index=True)  # InternAgent task ID
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(Enum('pending', 'running', 'awaiting_feedback', 'completed', 'failed', name='task_status'), nullable=False, default='pending')
+    config = Column(JSON, nullable=False)  # Task config sent to InternAgent
+    current_progress = Column(Text)  # Latest progress message
+    ideas_result = Column(JSON)  # Final ideas when completed
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # 关系
+    user = relationship("User", backref="idea_generation_tasks")
+    workspace = relationship("Workspace", backref="idea_generation_tasks")

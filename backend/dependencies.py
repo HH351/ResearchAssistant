@@ -37,9 +37,14 @@ def get_idea_service() -> IdeaService:
     Get cached IdeaService instance.
 
     Returns:
-        IdeaService for research idea generation
+        IdeaService configured for Idea API integration
     """
-    return IdeaService()
+    base_url = f"http://{settings.IDEA_API_HOST}:{settings.IDEA_API_PORT}"
+    return IdeaService(
+        base_url=base_url,
+        timeout=30.0,
+        max_retries=3
+    )
 
 
 @lru_cache()
@@ -56,3 +61,5 @@ def get_search_service() -> SearchService:
         base_url=base_url,
         timeout=120.0  # Search operations may take longer
     )
+
+
