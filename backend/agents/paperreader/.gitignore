@@ -1,0 +1,58 @@
+# Environment and secrets
+.env
+.env.local
+*.env.backup
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+*.cover
+.hypothesis/
+
+# Data directories
+data/downloads/
+data/uploads/
+artifacts/
+
+# Distribution
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Documentation builds
+doc/_build/
+docs/_build/
+
+# Temporary files
+*.tmp
+*.log
+=*
+
+# Claude memory bank system (local context only)
+CLAUDE-*.md
+.claude/
+
+# Serena MCP project state
+.serena/

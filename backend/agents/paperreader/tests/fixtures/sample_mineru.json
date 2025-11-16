@@ -1,0 +1,179 @@
+{
+  "pdf_info": [
+    {
+      "page_idx": 0,
+      "para_blocks": [
+        {
+          "type": "text",
+          "bbox": [100, 100, 500, 150],
+          "lines": [
+            {
+              "bbox": [100, 100, 500, 150],
+              "spans": [
+                {
+                  "bbox": [100, 100, 500, 150],
+                  "score": 0.99,
+                  "content": "Introduction to Neural Networks",
+                  "type": "text"
+                }
+              ],
+              "index": 0
+            }
+          ],
+          "index": 5
+        },
+        {
+          "type": "text",
+          "bbox": [100, 160, 500, 250],
+          "lines": [
+            {
+              "bbox": [100, 160, 500, 190],
+              "spans": [
+                {
+                  "bbox": [100, 160, 500, 190],
+                  "score": 0.98,
+                  "content": "Deep learning has revolutionized artificial intelligence",
+                  "type": "text"
+                }
+              ],
+              "index": 0
+            },
+            {
+              "bbox": [100, 200, 500, 230],
+              "spans": [
+                {
+                  "bbox": [100, 200, 500, 230],
+                  "score": 0.97,
+                  "content": "by enabling machines to learn from data.",
+                  "type": "text"
+                }
+              ],
+              "index": 1
+            }
+          ],
+          "index": 12
+        },
+        {
+          "type": "image",
+          "bbox": [150, 270, 450, 420],
+          "lines": [],
+          "index": 3
+        }
+      ],
+      "page_size": [612, 792],
+      "preproc_blocks": [],
+      "discarded_blocks": []
+    },
+    {
+      "page_idx": 1,
+      "para_blocks": [
+        {
+          "type": "text",
+          "bbox": [100, 100, 500, 180],
+          "lines": [
+            {
+              "bbox": [100, 100, 500, 130],
+              "spans": [
+                {
+                  "bbox": [100, 100, 500, 130],
+                  "score": 0.99,
+                  "content": "Architecture and Design",
+                  "type": "text"
+                }
+              ],
+              "index": 0
+            },
+            {
+              "bbox": [100, 140, 500, 170],
+              "spans": [
+                {
+                  "bbox": [100, 140, 500, 170],
+                  "score": 0.98,
+                  "content": "The network consists of multiple layers.",
+                  "type": "text"
+                }
+              ],
+              "index": 1
+            }
+          ],
+          "index": 1
+        },
+        {
+          "type": "table",
+          "bbox": [100, 200, 500, 400],
+          "lines": [],
+          "index": 2
+        },
+        {
+          "type": "interline_equation",
+          "bbox": [200, 420, 400, 460],
+          "lines": [
+            {
+              "bbox": [200, 420, 400, 460],
+              "spans": [
+                {
+                  "bbox": [200, 420, 400, 460],
+                  "score": 0.95,
+                  "content": "f(x) = max(0, x)",
+                  "type": "text"
+                }
+              ],
+              "index": 0
+            }
+          ],
+          "index": 3
+        }
+      ],
+      "page_size": [612, 792],
+      "preproc_blocks": [],
+      "discarded_blocks": []
+    },
+    {
+      "page_idx": 2,
+      "para_blocks": [
+        {
+          "type": "text",
+          "bbox": [100, 100, 500, 200],
+          "lines": [
+            {
+              "bbox": [100, 100, 500, 130],
+              "spans": [
+                {
+                  "bbox": [100, 100, 500, 130],
+                  "score": 0.99,
+                  "content": "Results and Conclusions",
+                  "type": "text"
+                }
+              ],
+              "index": 0
+            },
+            {
+              "bbox": [100, 140, 500, 170],
+              "spans": [
+                {
+                  "bbox": [100, 140, 250, 170],
+                  "score": 0.98,
+                  "content": "Our experiments show",
+                  "type": "text"
+                },
+                {
+                  "bbox": [260, 140, 500, 170],
+                  "score": 0.97,
+                  "content": "significant improvements.",
+                  "type": "text"
+                }
+              ],
+              "index": 1
+            }
+          ],
+          "index": 1
+        }
+      ],
+      "page_size": [612, 792],
+      "preproc_blocks": [],
+      "discarded_blocks": []
+    }
+  ],
+  "_backend": "pipeline",
+  "_version_name": "v1.0.0"
+}
