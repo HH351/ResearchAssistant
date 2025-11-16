@@ -285,9 +285,68 @@ export const workspaceAPI = {
     api.delete(`/workspaces/${id}`),
 };
 
+// 搜索API（新的多源搜索代理）
+export interface SearchResult {
+  query: string;
+  count: number;
+  results: Array<{
+    id?: string;
+    title: string;
+    authors?: any[];
+    abstract?: string;
+    publication_year?: number;
+    venue?: string;
+    citation_count: number;
+    pdf_url?: string;
+    semantic_scholar_id?: string;
+    first_author_hindex?: number;
+    influential_citations?: number;
+    open_access?: boolean;
+    source?: string;
+    relevance_score?: number;
+  }>;
+}
+
+export interface TaskStatus {
+  task_id: string;
+  status: 'created' | 'parsing' | 'searching' | 'ranking' | 'completed' | 'failed';
+  progress?: {
+    overall_percent: number;
+    stage: string;
+    stage_description: string;
+    sources?: Array<{
+      source: string;
+      status: string;
+      result_count?: number;
+      error?: string;
+    }>;
+  };
+  results?: any;
+  error?: string;
+}
+
+export interface CreateTaskResponse {
+  task_id: string;
+  query: string;
+}
+
+export const searchAPI = {
+  // 创建异步搜索任务（不等待完成，立即返回task_id）
+  createTask: (query: string, limit = 10, workspaceId?: string): Promise<CreateTaskResponse> =>
+    api.post('/api/v1/search/tasks', { query, limit, workspace_id: workspaceId }),
+
+  // 获取任务状态和进度
+  getTaskStatus: (taskId: string): Promise<TaskStatus> =>
+    api.get(`/api/v1/search/tasks/${taskId}`),
+
+  // 搜索论文（同步等待完成，适用于不需要进度展示的场景）
+  search: (query: string, limit = 10, workspaceId?: string): Promise<SearchResult> =>
+    api.post('/api/v1/search', { query, limit, workspace_id: workspaceId }),
+};
+
 // 论文API
 export const paperAPI = {
-  // 搜索论文
+  // 搜索论文（旧接口，已迁移到使用Search Agent）
   search: (query: string, limit = 20, offset = 0): Promise<{ data: { papers: any[] } }> =>
     api.post('/papers/search', { query, limit, offset }),
   

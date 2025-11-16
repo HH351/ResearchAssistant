@@ -17,7 +17,7 @@ from schemas import PaperSearch, PaperCreate, PaperResponse, PaperUploadResponse
 from auth import get_current_user
 from config import settings
 from dependencies import get_search_service
-from services.ai_service_client import AIServiceError, ServiceTimeoutError
+from services.search_service import SearchService
 
 def format_paper_response(paper: Paper) -> dict:
     """格式化论文响应，添加有效的PDF URL"""
@@ -51,24 +51,24 @@ router = APIRouter(prefix="/papers", tags=["论文"])
 @router.post("/search")
 async def search_papers(
     search_data: PaperSearch,
-    search_service=Depends(get_search_service),
+    search_service: SearchService = Depends(get_search_service),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """搜索论文（调用Semantic Scholar API）"""
+    """搜索论文（调用Search Agent服务，聚合多源数据）"""
     try:
-        # Use SearchService to search papers
+        # Note: offset-based pagination not supported by search agent
+        # Only limit parameter is used
         results = await search_service.search_papers(
             query=search_data.query,
-            limit=search_data.limit,
-            offset=search_data.offset
+            limit=search_data.limit
         )
 
         # Convert PaperSearchResult objects to dict format expected by frontend
         papers = []
         for result in results:
             papers.append({
-                'semantic_scholar_id': result.semantic_scholar_id,
+                'semantic_scholar_id': result.id or result.semantic_scholar_id,
                 'title': result.title,
                 'authors': result.authors,
                 'abstract': result.abstract,
@@ -77,7 +77,7 @@ async def search_papers(
                     'venue': result.venue or '',
                 },
                 'citation_count': result.citation_count,
-                'importance_score': result.importance_score,
+                'importance_score': result.relevance_score or result.citation_count,
                 'pdf_url': result.pdf_url
             })
 
@@ -88,21 +88,23 @@ async def search_papers(
             }
         }
 
-    except ServiceTimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="搜索请求超时"
-        )
-    except AIServiceError as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"搜索失败: {str(e)}"
-        )
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"搜索失败: {str(e)}"
-        )
+        error_msg = str(e)
+        if "timeout" in error_msg.lower():
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="搜索请求超时"
+            )
+        elif "connect" in error_msg.lower():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="搜索服务暂时不可用"
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"搜索失败: {str(e)}"
+            )
 
 @router.post("/", response_model=PaperResponse)
 async def create_paper(

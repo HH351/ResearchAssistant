@@ -9,7 +9,6 @@ from schemas import AIIdeaRequest, NoveltyCheckRequest, IdeaCardCreate, IdeaCard
 from auth import get_current_user
 from config import settings
 from dependencies import get_idea_service, get_search_service
-from services.ai_service_client import AIServiceError, ServiceTimeoutError
 from services.idea_service import IdeaService
 from services.search_service import SearchService
 from typing import List
@@ -90,7 +89,7 @@ async def check_novelty(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """检查研究想法的新颖性"""
+    """检查研究想法的新颖性（使用Search Agent多源搜索）"""
     try:
         if not request.idea_title:
             raise HTTPException(
@@ -101,8 +100,7 @@ async def check_novelty(
         # 使用 SearchService 搜索相似论文
         results = await search_service.search_papers(
             query=request.idea_title,
-            limit=10,
-            offset=0
+            limit=10
         )
 
         # 计算新颖性评分（简化算法）
@@ -136,11 +134,6 @@ async def check_novelty(
             }
         }
 
-    except AIServiceError as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"新颖性检查失败: {str(e)}"
-        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

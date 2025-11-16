@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     SUMMARY_API_HOST: str = "localhost"
     SUMMARY_API_PORT: int = 8000
 
+    # Search Agent API 配置 (外部论文搜索服务)
+    SEARCH_API_HOST: str = "localhost"
+    SEARCH_API_PORT: int = 8066
+    DEFAULT_PAPER_COUNT: int = 10
+
     # CORS配置
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 

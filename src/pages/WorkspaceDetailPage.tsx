@@ -1,11 +1,11 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Search, ArrowLeft, Save, ExternalLink, Award, Loader2, Eye, AlertCircle, ChevronLeft, ChevronRight, Upload } from 'lucide-react';
-import { workspaceAPI, paperAPI, mindmapAPI, Workspace, Paper } from '../lib/api';
+import { Search, ArrowLeft, Loader2, Eye, AlertCircle, Upload } from 'lucide-react';
+import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
-
-const PAPERS_PER_PAGE = 10;
+import SearchProgressIndicator from '../components/SearchProgressIndicator';
+import EnhancedSearchResultCard from '../components/EnhancedSearchResultCard';
 
 export default function WorkspaceDetailPage() {
   const { id } = useParams();
@@ -17,15 +17,15 @@ export default function WorkspaceDetailPage() {
   const [paperStates, setPaperStates] = useState<Record<string, 'idle' | 'parsing' | 'ready' | 'error'>>({});
   const [paperProgress, setPaperProgress] = useState<Record<string, number>>({});
   
-  // Search and pagination state
+  // Search state
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [query, setQuery] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
   const [totalSearchResults, setTotalSearchResults] = useState(0);
   const [searchPerformed, setSearchPerformed] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
+  const [taskStatus, setTaskStatus] = useState<TaskStatus | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
 
@@ -86,37 +86,112 @@ export default function WorkspaceDetailPage() {
     setPaperStates(states);
   };
 
-  const handleSearch = async (page = 1) => {
+  const handleSearch = async () => {
     const queryToSearch = query.trim();
     if (!queryToSearch) return;
 
     setSearching(true);
     setErrorMessage('');
-    setCurrentPage(page);
     setSearchPerformed(true);
-    
-    try {
-      const result = await paperAPI.search(
-        queryToSearch, 
-        PAPERS_PER_PAGE,
-        (page - 1) * PAPERS_PER_PAGE
-      );
+    setSearchResults([]);
 
-      setSearchResults(result.data?.papers || []);
-      setTotalSearchResults(result.data?.papers?.length || 0);
+    try {
+      // 创建异步搜索任务，获取task_id
+      const createResponse = await searchAPI.createTask(queryToSearch, 10, id);
+      const taskId = createResponse.task_id;
+
+      console.log(`搜索任务已创建: ${taskId}`);
+
+      // 开始轮询任务进度
+      const pollInterval = 1000; // 1秒轮询一次
+      const maxPolls = 120; // 最多轮询2分钟 (1s * 120 = 120s)
+      let pollCount = 0;
+
+      const pollProgress = async (): Promise<void> => {
+        try {
+          pollCount++;
+
+          // 查询任务状态和进度
+          const status = await searchAPI.getTaskStatus(taskId);
+
+          console.log(`任务进度: ${status.status} - ${status.progress?.overall_percent || 0}%`);
+
+          // 更新真实的后端进度到UI
+          setTaskStatus(status);
+
+          // 检查任务是否完成
+          if (status.status === 'completed') {
+            // 任务完成，提取结果
+            if (status.results?.results) {
+              const papers = status.results.results;
+              setSearchResults(papers);
+              setTotalSearchResults(papers.length);
+              console.log(`搜索完成，找到 ${papers.length} 篇论文`);
+            } else {
+              setErrorMessage('搜索完成，但没有找到结果');
+              setSearchResults([]);
+              setTotalSearchResults(0);
+            }
+
+            // 延迟重置searching状态，以便用户能看到完成状态
+            setTimeout(() => setSearching(false), 1000);
+            return;
+          }
+
+          // 检查任务是否失败
+          if (status.status === 'failed') {
+            const errorMsg = status.error || '搜索失败，请重试';
+            console.error('搜索任务失败:', errorMsg);
+            setErrorMessage(errorMsg);
+            setSearchResults([]);
+            setTotalSearchResults(0);
+            setSearching(false);
+            return;
+          }
+
+          // 检查是否超时
+          if (pollCount >= maxPolls) {
+            console.error('搜索任务超时');
+            setErrorMessage('搜索超时，请重试或尝试简化查询');
+            setSearchResults([]);
+            setTotalSearchResults(0);
+            setSearching(false);
+            return;
+          }
+
+          // 继续轮询
+          setTimeout(pollProgress, pollInterval);
+        } catch (error: any) {
+          console.error('轮询任务状态失败:', error);
+          setErrorMessage(error.message || '获取搜索进度失败');
+          setSearchResults([]);
+          setTotalSearchResults(0);
+          setSearching(false);
+        }
+      };
+
+      // 开始第一次轮询
+      setTimeout(pollProgress, pollInterval);
+
     } catch (error: any) {
-      console.error('Search error:', error);
-      setErrorMessage(error.message || '搜索失败，请稍后重试');
+      console.error('创建搜索任务失败:', error);
+      setErrorMessage(error.message || '创建搜索任务失败，请稍后重试');
       setSearchResults([]);
       setTotalSearchResults(0);
-    } finally {
       setSearching(false);
+
+      // 设置失败状态
+      setTaskStatus({
+        task_id: '',
+        status: 'failed',
+        error: error.message || '搜索失败',
+      });
     }
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    handleSearch(1);
+    handleSearch();
   };
 
   const savePaper = async (paper: any) => {
@@ -130,12 +205,12 @@ export default function WorkspaceDetailPage() {
         publication_year: paper.publication_year,
         venue: paper.venue,
         citation_count: paper.citation_count,
-        pdf_url: paper.effective_pdf_url,
+        pdf_url: paper.pdf_url,
       });
 
       setPapers([data, ...papers]);
       setPaperStates({ ...paperStates, [data.id]: 'idle' });
-      setSearchResults(searchResults.filter(p => p.semantic_scholar_id !== paper.semantic_scholar_id));
+      setSearchResults(searchResults.filter(p => p.id !== paper.id));
     } catch (error) {
       console.error('Error saving paper:', error);
       setErrorMessage('保存论文失败，请稍后重试');
@@ -288,8 +363,6 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  const totalPages = Math.ceil(totalSearchResults / PAPERS_PER_PAGE);
-
   return (
     <div className="min-h-screen bg-neutral-50">
       <nav className="bg-white/90 backdrop-blur-md border-b border-neutral-200 sticky top-0 z-50">
@@ -354,6 +427,13 @@ export default function WorkspaceDetailPage() {
               <span className="text-body font-medium">上传</span>
             </button>
           </div>
+
+          {/* 搜索进度指示器 */}
+          {searching && taskStatus && (
+            <div className="max-w-5xl mt-4">
+              <SearchProgressIndicator status={taskStatus} />
+            </div>
+          )}
         </div>
 
         <div className="mb-12">
@@ -412,96 +492,23 @@ export default function WorkspaceDetailPage() {
             <h2 className="text-title-s font-semibold text-neutral-900 mb-6">
               检索结果 {totalSearchResults > 0 ? `(共 ${totalSearchResults} 篇)` : ''}
             </h2>
-            {searching ? (
-              <div className="text-center py-12">
-                <Loader2 className="w-8 h-8 text-neutral-400 animate-spin mx-auto" />
-                <p className="mt-4 text-body text-neutral-500">正在检索中...</p>
-              </div>
-            ) : searchResults.length > 0 ? (
+            {searchResults.length > 0 ? (
               <div className="space-y-4">
-                {searchResults.map((paper) => (
-                  <div
-                    key={paper.semantic_scholar_id}
-                    className="bg-white rounded-lg shadow-sm border border-neutral-200 p-8 hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex items-start justify-between mb-4">
-                      <h3 className="text-title-s font-semibold text-neutral-900 flex-1 pr-4 line-clamp-2">
-                        {paper.title}
-                      </h3>
-                      <div className="flex items-center space-x-1 bg-primary-500 text-white px-3 py-1 rounded-full shrink-0">
-                        <Award className="w-4 h-4" />
-                        <span className="text-caption font-semibold">{paper.importance_score}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center space-x-4 text-caption text-neutral-500 mb-4">
-                      <span>{paper.authors?.slice(0, 3).map((a: any) => a.name).join(', ')}</span>
-                      <span>•</span>
-                      <span>{paper.publication_info?.venue || 'Unknown'}</span>
-                      <span>•</span>
-                      <span>{paper.publication_info?.year || 'N/A'}</span>
-                      <span>•</span>
-                      <span>{paper.citation_count} 引用</span>
-                    </div>
-
-                    <p className="text-body text-neutral-700 mb-6 line-clamp-3 leading-loose">
-                      {paper.abstract || '无摘要'}
-                    </p>
-
-                    <div className="flex items-center space-x-4">
-                      <button
-                        onClick={() => savePaper(paper)}
-                        className="flex items-center space-x-2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600"
-                      >
-                        <Save className="w-4 h-4" />
-                        <span>保存到工作区</span>
-                      </button>
-                      {paper.effective_pdf_url && (
-                        <a
-                          href={paper.effective_pdf_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center space-x-2 px-6 py-2 border border-neutral-200 text-neutral-700 rounded-md text-small font-medium hover:bg-neutral-50"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                          <span>查看原文</span>
-                        </a>
-                      )}
-                    </div>
-                  </div>
+                {searchResults.map((paper, index) => (
+                  <EnhancedSearchResultCard
+                    key={paper.id || index}
+                    paper={paper}
+                    onAddToWorkspace={savePaper}
+                  />
                 ))}
               </div>
-            ) : (
+            ) : !searching ? (
               <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">
                 <p className="text-body text-neutral-500">
                   未找到与 "{query}" 相关的论文
                 </p>
               </div>
-            )}
-
-            {totalPages > 1 && (
-              <div className="mt-8 flex items-center justify-center space-x-4">
-                <button
-                  onClick={() => handleSearch(currentPage - 1)}
-                  disabled={currentPage === 1 || searching}
-                  className="flex items-center space-x-2 px-4 py-2 border border-neutral-200 text-neutral-700 rounded-md text-small font-medium hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>上一页</span>
-                </button>
-                <span className="text-small text-neutral-500">
-                  第 {currentPage} 页 / 共 {totalPages} 页
-                </span>
-                <button
-                  onClick={() => handleSearch(currentPage + 1)}
-                  disabled={currentPage >= totalPages || searching}
-                  className="flex items-center space-x-2 px-4 py-2 border border-neutral-200 text-neutral-700 rounded-md text-small font-medium hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <span>下一页</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+            ) : null}
           </div>
         )}
 

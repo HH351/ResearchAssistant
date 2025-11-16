@@ -1,165 +1,320 @@
 """
-Search service adapter for Semantic Scholar API.
-Provides unified interface for academic paper search functionality.
+Search Service for paper search operations.
+Provides unified interface for searching papers via external search agent.
 """
 
 import logging
-import sys
-sys.path.append('..')
-from typing import List, Dict, Any, Optional
-from services.ai_service_client import AIServiceClient
+import asyncio
+import httpx
+from typing import List, Dict, Any
+from backend.schemas import PaperSearchResult, TaskStatus
 
 logger = logging.getLogger(__name__)
 
 
-class PaperSearchResult:
-    """Result structure for paper search"""
-    def __init__(
-        self,
-        semantic_scholar_id: str,
-        title: str,
-        authors: List[Dict[str, Any]],
-        abstract: str,
-        publication_year: Optional[int],
-        venue: Optional[str],
-        citation_count: int,
-        pdf_url: Optional[str]
-    ):
-        self.semantic_scholar_id = semantic_scholar_id
-        self.title = title
-        self.authors = authors
-        self.abstract = abstract
-        self.publication_year = publication_year
-        self.venue = venue
-        self.citation_count = citation_count
-        self.pdf_url = pdf_url
-        self.importance_score = citation_count  # Use citation count as importance score
-
-
 class SearchService:
-    """
-    Adapter for Semantic Scholar API.
-    Provides methods for searching academic papers and retrieving paper details.
-    """
+    """Unified service for search agent operations"""
 
-    def __init__(self, client: AIServiceClient):
+    def __init__(self, base_url: str, timeout: float = 120.0):
         """
-        Initialize SearchService with AIServiceClient.
+        Initialize SearchService.
 
         Args:
-            client: AIServiceClient instance for making HTTP requests
+            base_url: Base URL of search agent service (e.g., http://localhost:8066)
+            timeout: Request timeout in seconds (default: 120.0)
         """
-        self.client = client
+        self.base_url = base_url.rstrip('/')
+        self.timeout = timeout
+        logger.info(f"SearchService initialized with base_url={base_url}, timeout={timeout}s")
+
+    # ============ Public API ============
 
     async def search_papers(
         self,
         query: str,
-        limit: int = 10,
-        offset: int = 0
+        limit: int = 10
     ) -> List[PaperSearchResult]:
         """
-        Search for academic papers using Semantic Scholar API.
+        Search for academic papers using the search agent.
 
         Args:
-            query: Search query string
-            limit: Maximum number of results to return (default: 10)
-            offset: Number of results to skip (default: 0)
+            query: User search query (natural language or structured)
+            limit: Maximum number of results to return
 
         Returns:
-            List of PaperSearchResult objects
+            List of PaperSearchResult with enriched metadata
 
         Raises:
-            AIServiceError: If API request fails
+            Exception: If search task fails or service unavailable
         """
-        logger.debug(f"Searching papers with query: '{query}', limit: {limit}, offset: {offset}")
-
-        # Build API URL with query parameters
-        fields = "paperId,title,abstract,authors,year,venue,citationCount,externalIds"
-        endpoint = f"/paper/search?query={query}&limit={limit}&offset={offset}&fields={fields}"
-
         try:
-            # Make request via AIServiceClient
-            response = await self.client.request("GET", endpoint)
+            logger.info(f"Starting paper search: query='{query[:50]}...', limit={limit}")
 
-            # Extract papers from response
-            papers_data = response.get('data', [])
+            # Step 1: Create search task
+            task_id = await self._create_search_task(query, limit)
+            logger.debug(f"Search task created: task_id={task_id}")
 
-            # Convert to PaperSearchResult objects
-            results = []
-            for paper in papers_data:
-                result = self._format_paper(paper)
-                if result:
-                    results.append(result)
+            # Step 2: Wait for completion with adaptive polling
+            result_data = await self._wait_for_completion(task_id)
+            logger.info(f"Search completed: task_id={task_id}")
 
-            logger.debug(f"Found {len(results)} papers")
-            return results
+            # Step 3: Extract and map results
+            results = result_data.get("results", {})
+            papers_data = results.get("results", [])
+
+            if not papers_data:
+                logger.warning(f"No papers found for query: '{query}'")
+                return []
+
+            # Step 4: Map to PaperSearchResult schema
+            papers = [
+                self._map_paper_to_result(paper_data)
+                for paper_data in papers_data
+            ]
+
+            logger.info(f"Successfully mapped {len(papers)} papers from search agent")
+            return papers
 
         except Exception as e:
-            logger.error(f"Search failed: {str(e)}")
+            logger.error(f"Search failed for query '{query}': {e}")
             raise
 
-    def _format_paper(self, paper: Dict[str, Any]) -> Optional[PaperSearchResult]:
+    async def create_task_async(self, query: str, limit: int = 10) -> str:
         """
-        Format raw paper data from API into PaperSearchResult.
+        Create a search task asynchronously without waiting for completion.
 
         Args:
-            paper: Raw paper data from Semantic Scholar API
+            query: User search query (natural language or structured)
+            limit: Maximum number of results to return
 
         Returns:
-            PaperSearchResult object or None if formatting fails
+            task_id: UUID of the created search task
+
+        Raises:
+            Exception: If task creation fails
         """
         try:
-            # Extract basic fields
-            paper_id = paper.get('paperId')
-            title = paper.get('title', 'Unknown Title')
-            abstract = paper.get('abstract', '')
-            publication_year = paper.get('year')
-            venue = paper.get('venue')
-            citation_count = paper.get('citationCount', 0)
+            logger.info(f"Creating async search task: query='{query[:50]}...', limit={limit}")
+            task_id = await self._create_search_task(query, limit)
+            logger.info(f"Async search task created: task_id={task_id}")
+            return task_id
+        except Exception as e:
+            logger.error(f"Failed to create async search task: {e}")
+            raise
 
-            # Extract authors
-            authors = paper.get('authors', [])
+    async def get_task_status(self, task_id: str) -> TaskStatus:
+        """
+        Get status and progress of a search task.
 
-            # Generate PDF URL from arXiv ID if available
-            pdf_url = None
-            external_ids = paper.get('externalIds', {})
-            if external_ids and 'ArXiv' in external_ids:
-                arxiv_id = external_ids['ArXiv']
-                pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+        Args:
+            task_id: UUID of the search task
 
-            return PaperSearchResult(
-                semantic_scholar_id=paper_id,
-                title=title,
-                authors=authors,
-                abstract=abstract,
-                publication_year=publication_year,
-                venue=venue,
-                citation_count=citation_count,
-                pdf_url=pdf_url
+        Returns:
+            TaskStatus object with current state
+
+        Raises:
+            Exception: If task lookup fails
+        """
+        try:
+            status_data = await self._get_task_status(task_id)
+            return TaskStatus(**status_data)
+        except Exception as e:
+            logger.error(f"Failed to get task status for {task_id}: {e}")
+            raise
+
+    # ============ Private HTTP Methods ============
+
+    async def _create_search_task(self, query: str, max_results: int) -> str:
+        """
+        Create a new search task on the search agent service.
+
+        Args:
+            query: User query string (natural language or structured)
+            max_results: Maximum number of papers to return
+
+        Returns:
+            task_id: UUID of the created task
+
+        Raises:
+            httpx.HTTPError: If request fails
+        """
+        endpoint = f"{self.base_url}/tasks/search"
+        payload = {"user_query": query}
+
+        logger.debug(f"Creating search task: query='{query[:50]}...', max_results={max_results}")
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.post(endpoint, json=payload)
+                response.raise_for_status()
+
+                data = response.json()
+                task_id = data.get("task_id")
+
+                if not task_id:
+                    raise ValueError("Response missing task_id field")
+
+                logger.info(f"Search task created: task_id={task_id}")
+                return task_id
+
+        except httpx.ConnectError as e:
+            logger.error(f"Failed to connect to search agent at {endpoint}: {e}")
+            raise
+        except httpx.HTTPStatusError as e:
+            logger.error(f"Search agent returned HTTP {e.response.status_code}: {e.response.text}")
+            raise
+        except Exception as e:
+            logger.error(f"Unexpected error creating search task: {e}")
+            raise
+
+    async def _get_task_status(self, task_id: str) -> Dict[str, Any]:
+        """
+        Get status and progress of a search task.
+
+        Args:
+            task_id: UUID of the search task
+
+        Returns:
+            Task status object with fields:
+                - task_id: str
+                - status: str (created|parsing|searching|ranking|completed|failed)
+                - progress: Dict with overall_percent, stage, stage_description, sources
+                - results: Dict (only present when completed)
+                - error: str (only present when failed)
+
+        Raises:
+            httpx.HTTPError: If request fails
+        """
+        endpoint = f"{self.base_url}/tasks/{task_id}"
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.get(endpoint)
+                response.raise_for_status()
+
+                data = response.json()
+                logger.debug(f"Task status: task_id={task_id}, status={data.get('status')}")
+
+                # 转换 sources 格式：字典 -> 数组
+                # API 返回格式: {"semantic_scholar": {"fetched": 10, "status": "completed"}}
+                # 转换为: [{"source": "semantic_scholar", "result_count": 10, "status": "completed"}]
+                if "progress" in data and data["progress"]:
+                    progress = data["progress"]
+                    if "sources" in progress and isinstance(progress["sources"], dict):
+                        sources_dict = progress["sources"]
+                        sources_array = []
+
+                        for source_name, source_info in sources_dict.items():
+                            sources_array.append({
+                                "source": source_name,
+                                "status": source_info.get("status", "unknown"),
+                                "result_count": source_info.get("fetched"),
+                                "error": source_info.get("error")
+                            })
+
+                        progress["sources"] = sources_array
+                        logger.debug(f"Converted {len(sources_array)} sources from dict to array")
+
+                return data
+
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                logger.warning(f"Task not found or expired: task_id={task_id}")
+            else:
+                logger.error(f"Failed to get task status: HTTP {e.response.status_code}")
+            raise
+        except Exception as e:
+            logger.error(f"Unexpected error getting task status: {e}")
+            raise
+
+    async def _wait_for_completion(
+        self,
+        task_id: str,
+        poll_interval: float = 1.0,
+        max_interval: float = 3.0
+    ) -> Dict[str, Any]:
+        """
+        Wait for search task to complete with adaptive polling.
+
+        Args:
+            task_id: UUID of the search task
+            poll_interval: Initial polling interval in seconds (default: 1.0)
+            max_interval: Maximum polling interval in seconds (default: 3.0)
+
+        Returns:
+            Task results when completed
+
+        Raises:
+            Exception: If task fails or times out
+        """
+        interval = poll_interval
+        previous_percent = 0
+
+        logger.info(f"Waiting for task completion: task_id={task_id}")
+
+        while True:
+            await asyncio.sleep(interval)
+
+            status_data = await self._get_task_status(task_id)
+            status = status_data.get("status")
+            progress = status_data.get("progress", {}) or {}
+            current_percent = progress.get("overall_percent", 0)
+
+            # Check completion
+            if status == "completed":
+                logger.info(f"Task completed: task_id={task_id}")
+                return status_data
+
+            if status == "failed":
+                error = status_data.get("error", "Unknown error")
+                logger.error(f"Task failed: task_id={task_id}, error={error}")
+                raise Exception(f"Search task failed: {error}")
+
+            # Adaptive polling: increase interval if no progress, reset if progress
+            if current_percent > previous_percent:
+                interval = poll_interval  # Reset to fast polling
+            else:
+                interval = min(interval * 1.2, max_interval)  # Exponential backoff
+
+            previous_percent = current_percent
+
+            logger.debug(
+                f"Task progress: status={status}, "
+                f"percent={current_percent}%, "
+                f"next_poll={interval:.1f}s"
             )
 
-        except Exception as e:
-            logger.warning(f"Failed to format paper: {str(e)}")
-            return None
+    # ============ Data Mapping ============
 
-    async def get_paper_details(self, paper_id: str) -> Optional[PaperSearchResult]:
+    def _map_paper_to_result(self, paper_data: dict) -> PaperSearchResult:
         """
-        Get detailed information for a specific paper.
+        Map search agent paper format to PaperSearchResult schema.
+        Matches field names and types from search_api.md documentation.
 
         Args:
-            paper_id: Semantic Scholar paper ID
+            paper_data: Raw paper dict from search agent
 
         Returns:
-            PaperSearchResult object or None if not found
+            PaperSearchResult with all fields mapped
         """
-        logger.debug(f"Fetching details for paper: {paper_id}")
+        # Use DOI as ID if available, otherwise use URL
+        paper_id = paper_data.get("doi") or paper_data.get("url")
 
-        endpoint = f"/paper/{paper_id}?fields=paperId,title,abstract,authors,year,venue,citationCount,externalIds"
-
-        try:
-            response = await self.client.request("GET", endpoint)
-            return self._format_paper(response)
-
-        except Exception as e:
-            logger.error(f"Failed to fetch paper details: {str(e)}")
-            return None
+        return PaperSearchResult(
+            id=paper_id,
+            title=paper_data.get("title", ""),
+            authors=paper_data.get("authors"),  # Already List[str] from API
+            abstract=paper_data.get("abstract"),
+            year=paper_data.get("year"),
+            doi=paper_data.get("doi"),
+            journal=paper_data.get("journal"),
+            url=paper_data.get("url"),
+            pdf_url=paper_data.get("pdf_url"),
+            citations=paper_data.get("citations"),
+            influential_citations=paper_data.get("influential_citations"),
+            open_access=paper_data.get("open_access"),
+            publication_types=paper_data.get("publication_types"),
+            publication_date=paper_data.get("publication_date"),
+            fields_of_study=paper_data.get("fields_of_study"),
+            first_author_hindex=paper_data.get("first_author_hindex")
+        )

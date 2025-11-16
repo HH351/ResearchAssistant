@@ -188,7 +188,7 @@ class Conversation(Base):
 
 class IdeaCard(Base):
     __tablename__ = "idea_cards"
-    
+
     id = Column(String(36), primary_key=True, default=generate_uuid)
     workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -201,12 +201,27 @@ class IdeaCard(Base):
     is_important = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-    
+
     __table_args__ = (
         CheckConstraint('novelty_score >= 1 AND novelty_score <= 5', name='check_novelty_score'),
         CheckConstraint('feasibility_score >= 1 AND feasibility_score <= 5', name='check_feasibility_score'),
     )
-    
+
     # 关系
     workspace = relationship("Workspace", back_populates="idea_cards")
     user = relationship("User", back_populates="idea_cards")
+
+
+class SearchHistory(Base):
+    __tablename__ = "search_history"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id = Column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
+    query = Column(Text, nullable=False)
+    result_count = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+    # 关系
+    user = relationship("User", backref="search_history")
+    workspace = relationship("Workspace", backref="search_history")

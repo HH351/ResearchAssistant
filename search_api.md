@@ -15,6 +15,7 @@ OPENAI_API_KEY=your_api_key
 OPENAI_BASE_URL=https://api.deepseek.com/v1
 OPENAI_MODEL=deepseek-chat
 S2_API_KEY=your_s2_api_key
+MAX_RESULTS_LIMIT=500  # 最大论文数量限制（可选，默认 500）
 
 # 启动服务
 uvicorn main:app --reload --port 8000
@@ -219,7 +220,7 @@ async def search_papers_async(query: str):
     """真正的异步实现"""
     async with httpx.AsyncClient() as client:
         response = await client.get(
-            "http://localhost:8066/search",
+            "http://localhost:8000/search",
             params={"user_query": query},
             timeout=60.0,
         )
@@ -247,14 +248,14 @@ if __name__ == "__main__":
 ```python
 import httpx
 import asyncio
-import time
+
 
 async def search_papers_async(query: str, poll_interval: float = 2.0):
     """调用异步论文检索 API，支持进度跟踪"""
     async with httpx.AsyncClient(timeout=120.0) as client:
         # 1. 创建任务
         create_response = await client.post(
-            "http://localhost:8000/tasks/search",
+            "http://localhost:8066/tasks/search",
             json={"user_query": query}
         )
 
@@ -270,53 +271,69 @@ async def search_papers_async(query: str, poll_interval: float = 2.0):
             await asyncio.sleep(poll_interval)
 
             status_response = await client.get(
-                f"http://localhost:8000/tasks/{task_id}"
+                f"http://localhost:8066/tasks/{task_id}"
             )
 
             if status_response.status_code != 200:
                 raise Exception(f"查询任务失败: {status_response.text}")
 
             data = status_response.json()
-            status = data["status"]
-            progress_data = data["progress"]
-            progress_percent = progress_data["overall_percent"]
+            status = data.get("status", "unknown")
+            progress_data = data.get("progress", {}) or {}
+            progress_percent = progress_data.get("overall_percent", 0.0)
             stage_desc = progress_data.get("stage_description", "")
 
             print(f"状态: {status} ({stage_desc}), 进度: {progress_percent}%")
 
             # 显示每个来源的进度
-            if "sources" in progress_data:
-                for source, info in progress_data["sources"].items():
-                    print(f"  - {source}: {info['status']}, "
-                          f"已获取 {info.get('fetched', 0)} 篇")
+            sources = progress_data.get("sources") or {}
+            for source, info in sources.items():
+                fetched = info.get("fetched", 0)
+                s_status = info.get("status", "unknown")
+                print(f"  - {source}: {s_status}, 已获取 {fetched} 篇")
 
             # 任务完成或失败
             if status == "completed":
-                print(f"\n✅ 任务完成！")
-                return data["results"]
+                print("\n✅ 任务完成！")
+                # 这里返回整个 data，让外层用 data['results'] 访问
+                return data
 
             elif status == "failed":
                 error = data.get("error", "未知错误")
                 raise Exception(f"任务失败: {error}")
 
-# 使用示例
+
 async def main():
-    query = "深度学习目标检测综述，CVPR会议，最近三年"
+    query = "agentic image restoration相关的论文，按相关性排序，返回20篇"
 
     try:
-        result = await search_papers_async(query, poll_interval=2.0)
+        result = await search_papers_async(query, poll_interval=1.0)
 
-        print(f"\n找到 {len(result['results'])} 篇论文")
-        for i, paper in enumerate(result['results'][:5], 1):
-            print(f"\n{i}. {paper['title']}")
-            print(f"   作者: {', '.join(paper['authors'][:3])}")
-            print(f"   年份: {paper['year']} | 引用: {paper['citations']}")
+        # 假设后端返回结构：{"status": "...", "progress": {...}, "results": [...]}
+        papers = result.get("results", []).get("results", [])
+        print(f"\n找到 {len(papers)} 篇论文")
+
+        for i, paper in enumerate(papers, 1):
+            title = paper.get("title", "无标题")
+            authors = paper.get("authors") or []
+            year = paper.get("year", "未知年份")
+            citations = paper.get("citations", 0)
+            pdf_url = paper.get("pdf_url")
+
+            print(f"\n{i}. {title}")
+            if authors:
+                print(f"   作者: {', '.join(authors[:3])}")
+            print(f"   年份: {year} | 引用: {citations}")
+            print(f"   PDF: {pdf_url}")
 
     except Exception as e:
         print(f"❌ 错误: {e}")
 
-# 运行
-await main()
+
+if __name__ == "__main__":
+    # 在普通 .py 脚本里这样运行异步 main
+    asyncio.run(main())
+
 ```
 
 ### Python - 批量并发查询（异步接口）
@@ -552,51 +569,108 @@ function PaperSearchWithProgress({ query }) {
 
 ```json
 {
-  "query": "深度学习目标检索综述，CVPR会议，最近三年",
-  "normalized_intent": {
-    "any_groups": [["deep learning"], ["object detection"], ["survey"]],
-    "enabled_sources": ["s2", "openalex", "arxiv"],
-    "venues": ["CVPR"],
-    "date_start": "2022-01-01",
-    "date_end": "2025-11-15",
-    "publication_types": ["Review"],
-    "max_results": 10,
-    "sort_by": "publicationDate"
+  "task_id": "59eecf97-09f5-4840-9727-196d7a2deaa6",
+  "status": "completed",
+  "progress": {
+    "stage": "completed",
+    "stage_description": "进入排序阶段",
+    "sources": {
+      "s2": {
+        "status": "completed",
+        "fetched": 1,
+        "total_estimated": null,
+        "errors": null
+      },
+      "openalex": {
+        "status": "completed",
+        "fetched": 1,
+        "total_estimated": null,
+        "errors": null
+      },
+      "arxiv": {
+        "status": "completed",
+        "fetched": 50,
+        "total_estimated": null,
+        "errors": null
+      }
+    },
+    "overall_percent": 100
   },
-  "api_params": {
-    "endpoint": "graph/v1/paper/search/bulk",
-    "query_combinations": 8,
-    "queries": [
-      "[s2] \"deep learning\" \"object detection\" \"survey\" venue:CVPR",
-      "[openalex] \"deep learning\" \"object detection\" \"survey\"",
-      "..."
+  "created_at": "2025-11-16T07:05:42.155394",
+  "updated_at": "2025-11-16T07:05:46.292991",
+  "results": {
+    "query": "agentic image restoration相关的论文，按相关性排序",
+    "normalized_intent": {
+      "any_groups": [
+        [
+          "agentic image restoration"
+        ]
+      ],
+      "enabled_sources": [
+        "s2",
+        "openalex",
+        "arxiv"
+      ],
+      "venues": [],
+      "author": null,
+      "date_start": null,
+      "date_end": null,
+      "must_have_pdf": false,
+      "publication_types": [],
+      "open_access": null,
+      "min_influential_citations": null,
+      "min_citations": null,
+      "max_results": 10,
+      "sort_by": "relevance",
+      "language": null
+    },
+    "api_params": {
+      "endpoint": "graph/v1/paper/search/bulk",
+      "query_combinations": 1,
+      "queries": [
+        "[s2] \"agentic image restoration\"",
+        "[openalex] \"agentic image restoration\"",
+        "[arxiv] \"agentic image restoration\""
+      ]
+    },
+    "counts": {
+      "query_combinations": 1,
+      "total_raw_fetched": 52,
+      "total_raw_unique": 52,
+      "final_unique_count": 51,
+      "after_rank_cut": 10
+    },
+    "results": [
+      {
+        "title": "MF-LPR$^2$: Multi-Frame License Plate Image Restoration and Recognition using Optical Flow",
+        "authors": [
+          "Kihyun Na",
+          "Junseok Oh",
+          "Youngkwan Cho",
+          "Bumjin Kim",
+          "Sungmin Cho",
+          "Jinyoung Choi",
+          "Injung Kim"
+        ],
+        "first_author_hindex": null,
+        "abstract": "License plate recognition (LPR) is important for traffic law enforcement, crime investigation, and surveillance. However, license plate areas in dash cam images often suffer from low resolution, motion blur, and glare, which make accurate recognition challenging. Existing generative models that rely on pretrained priors cannot reliably restore such poor-quality images, frequently introducing severe artifacts and distortions. To address this issue, we propose a novel multi-frame license plate restoration and recognition framework, MF-LPR$^2$, which addresses ambiguities in poor-quality images by aligning and aggregating neighboring frames instead of relying on pretrained knowledge. To achieve accurate frame alignment, we employ a state-of-the-art optical flow estimator in conjunction with carefully designed algorithms that detect and correct erroneous optical flow estimations by leveraging the spatio-temporal consistency inherent in license plate image sequences. Our approach enhances both image quality and recognition accuracy while preserving the evidential content of the input images. In addition, we constructed a novel Realistic LPR (RLPR) dataset to evaluate MF-LPR$^2$. The RLPR dataset contains 200 pairs of low-quality license plate image sequences and high-quality pseudo ground-truth images, reflecting the complexities of real-world scenarios. In experiments, MF-LPR$^2$ outperformed eight recent restoration models in terms of PSNR, SSIM, and LPIPS by significant margins. In recognition, MF-LPR$^2$ achieved an accuracy of 86.44%, outperforming both the best single-frame LPR (14.04%) and the multi-frame LPR (82.55%) among the eleven baseline models. The results of ablation studies confirm that our filtering and refinement algorithms significantly contribute to these improvements.",
+        "year": 2025,
+        "doi": "10.1016/j.cviu.2025.104361",
+        "journal": "arXiv",
+        "url": "http://arxiv.org/abs/2508.14797v1",
+        "pdf_url": "http://arxiv.org/pdf/2508.14797v1.pdf",
+        "citations": null,
+        "influential_citations": null,
+        "open_access": true,
+        "publication_types": [
+          "preprint"
+        ],
+        "publication_date": "2025-08-19",
+        "fields_of_study": []
+      }
     ]
   },
-  "counts": {
-    "query_combinations": 8,
-    "total_raw_fetched": 450,
-    "total_raw_unique": 380,
-    "final_unique_count": 120,
-    "after_rank_cut": 10
-  },
-  "results": [
-    {
-      "title": "A Survey on Deep Learning-based Object Detection",
-      "authors": ["Zhang, Wei", "Li, Ming", "Wang, Jun"],
-      "first_author_hindex": 45,
-      "abstract": "Deep learning has revolutionized object detection...",
-      "year": 2024,
-      "doi": "10.1109/CVPR.2024.12345",
-      "journal": "CVPR",
-      "url": "https://openaccess.thecvf.com/content/CVPR2024/...",
-      "citations": 128,
-      "influential_citations": 23,
-      "open_access": true,
-      "publication_types": ["Conference", "Review"],
-      "publication_date": "2024-06-18",
-      "fields_of_study": ["Computer Science", "Artificial Intelligence"]
-    }
-  ]
+  "completed_at": "2025-11-16T07:05:46.292991"
 }
 ```
 
@@ -634,7 +708,8 @@ function PaperSearchWithProgress({ query }) {
 | `abstract` | string | 摘要 |
 | `year` | int | 发表年份 |
 | `journal` | string | 期刊/会议名称 |
-| `url` | string | 论文链接 |
+| `url` | string | 论文主页链接 |
+| `pdf_url` | string | PDF 直接下载链接 (可能为 null) |
 | `citations` | int | 引用数 |
 | `influential_citations` | int | 影响力引用数 |
 | `open_access` | boolean | 是否有开放 PDF |
@@ -907,12 +982,28 @@ async def batch_search_with_delay(queries: list[str], delay: float = 2.0):
 
 ### Q2: 如何获取更多结果？
 
-在查询中指定数量：
+**方法 1: 在查询中指定数量**（推荐）
 ```
 "深度学习目标检测，返回50篇论文"
+"强化学习综述，需要100篇"
+"Transformer架构研究，最多200篇"
 ```
 
-或修改默认值（需要修改代码中的 `max_results`）。
+LLM 会自动识别数量要求并设置 `max_results`。
+
+**方法 2: 配置服务器限制**
+
+默认最大限制为 **500 篇论文**，可通过环境变量调整：
+```bash
+# .env 文件
+MAX_RESULTS_LIMIT=500  # 最大限制（1-1000）
+```
+
+**注意事项**:
+- 默认返回 10 篇（未指定时）
+- 推荐使用异步接口 (`/tasks/search`) 请求 100+ 篇论文
+- 超过配置限制会返回 HTTP 400 错误
+- 更大的结果集需要更长的响应时间（200篇约 4-10s，500篇约 10-25s）
 
 ### Q3: 异步接口的轮询频率建议？
 
@@ -1260,7 +1351,188 @@ if (failedSources.length > 0) {
 
 ---
 
+## PDF 下载链接支持
+
+### 功能说明
+
+从 v1.3 开始，所有搜索结果的 `PaperMetadata` 对象都包含 `pdf_url` 字段，提供论文的直接 PDF 下载链接。
+
+### 字段定义
+
+```json
+{
+  "url": "https://arxiv.org/abs/2404.12345",        // 论文主页
+  "pdf_url": "https://arxiv.org/pdf/2404.12345.pdf", // PDF 直接下载（可能为 null）
+  "open_access": true                                 // 是否开放获取
+}
+```
+
+**关键区别**:
+- `url`: 论文的主页/详情页链接（通常是 HTML 页面）
+- `pdf_url`: PDF 文件的直接下载链接（如果可用）
+- `open_access`: 布尔值，表示是否有可用的 PDF
+
+### 各数据源 PDF URL 支持情况
+
+| 数据源 | PDF URL 支持 | 提取方式 | 覆盖率 |
+|--------|--------------|----------|--------|
+| **Semantic Scholar** | ✅ 完全支持 | 从 `openAccessPdf.url` 提取 | ~60% (开放获取论文) |
+| **OpenAlex** | ✅ 完全支持 | 从 `primary_location.pdf_url` 提取 | ~40% |
+| **arXiv** | ✅ 完全支持 | URL 模式转换 (`/abs/` → `/pdf/` + `.pdf`) | 100% (所有 arXiv 论文) |
+| **Crossref** | ❌ 不支持 | 默认 `null` | 0% |
+| **PubMed** | ❌ 不支持 | 默认 `null` | 0% |
+| **Europe PMC** | ❌ 不支持 | 默认 `null` | 0% |
+
+### 使用示例
+
+#### Python 批量下载
+
+```python
+import requests
+
+results = search_response["results"]
+
+for paper in results:
+    if paper["pdf_url"]:
+        try:
+            response = requests.get(paper["pdf_url"], timeout=30)
+            if response.status_code == 200:
+                filename = f"{paper['year']}_{paper['title'][:50]}.pdf"
+                with open(filename, 'wb') as f:
+                    f.write(response.content)
+                print(f"✓ Downloaded: {filename}")
+            else:
+                print(f"✗ Failed (HTTP {response.status_code}): {paper['title']}")
+        except Exception as e:
+            print(f"✗ Error downloading {paper['title']}: {e}")
+    else:
+        print(f"⊘ No PDF available: {paper['title']}")
+```
+
+#### JavaScript 前端显示
+
+```javascript
+function renderPaperCard(paper) {
+  const downloadButton = paper.pdf_url
+    ? `<a href="${paper.pdf_url}" 
+          class="btn-download" 
+          target="_blank"
+          rel="noopener noreferrer">
+          📥 下载 PDF
+       </a>`
+    : `<span class="no-pdf">无 PDF</span>`;
+
+  return `
+    <div class="paper-card">
+      <h3>${paper.title}</h3>
+      <p class="authors">${paper.authors.join(', ')}</p>
+      <div class="actions">
+        <a href="${paper.url}" target="_blank">🔗 查看详情</a>
+        ${downloadButton}
+      </div>
+    </div>
+  `;
+}
+```
+
+### 注意事项
+
+#### 1. PDF URL 有效性
+
+- **不进行验证**: 系统信任数据源提供的 URL，不发送 HEAD 请求验证
+- **可能失效**: PDF URL 可能因权限、重定向、404 等原因无法访问
+- **建议**: 客户端应处理下载失败情况（见上方示例）
+
+#### 2. `pdf_url` 与 `open_access` 的关系
+
+```
+pdf_url 存在 ⇒ open_access = true  (通常成立)
+open_access = true ⇏ pdf_url 存在  (某些数据源不提供 URL)
+```
+
+**示例**:
+- Crossref 可能标记 `open_access=true`，但 `pdf_url` 仍为 `null`（因为 Crossref 不提供 PDF 链接）
+- arXiv 所有论文都是 `open_access=true` 且 `pdf_url` 存在
+
+#### 3. 后备策略
+
+当 `pdf_url` 为 `null` 时的推荐处理：
+
+```python
+def get_pdf_link(paper):
+    # 优先使用 pdf_url
+    if paper["pdf_url"]:
+        return paper["pdf_url"]
+    
+    # 后备：访问主页链接
+    if paper["url"]:
+        return paper["url"]
+    
+    # 最终后备：通过 DOI 访问
+    if paper["doi"]:
+        return f"https://doi.org/{paper['doi']}"
+    
+    return None
+```
+
+### 完整示例响应
+
+```json
+{
+  "results": [
+    {
+      "title": "Attention Is All You Need",
+      "authors": ["Vaswani, Ashish", "Shazeer, Noam"],
+      "year": 2017,
+      "journal": "NeurIPS",
+      "url": "https://arxiv.org/abs/1706.03762",
+      "pdf_url": "https://arxiv.org/pdf/1706.03762.pdf",
+      "open_access": true,
+      "citations": 95432
+    },
+    {
+      "title": "Deep Residual Learning for Image Recognition",
+      "authors": ["He, Kaiming", "Zhang, Xiangyu"],
+      "year": 2016,
+      "journal": "CVPR",
+      "url": "https://openaccess.thecvf.com/content_cvpr_2016/...",
+      "pdf_url": "https://arxiv.org/pdf/1512.03385.pdf",
+      "open_access": true,
+      "citations": 125789
+    },
+    {
+      "title": "Some Paywalled Conference Paper",
+      "authors": ["Smith, John", "Doe, Jane"],
+      "year": 2024,
+      "journal": "ACM CHI",
+      "url": "https://dl.acm.org/doi/10.1145/...",
+      "pdf_url": null,
+      "open_access": false,
+      "citations": 12
+    }
+  ]
+}
+```
+
+---
+
 ## API 版本历史
+
+### v1.4 (2025-11-16)
+- ✨ **增加结果数量上限**：支持一次返回最多 500 篇论文（可配置）
+- ✨ **新增配置**: `MAX_RESULTS_LIMIT` 环境变量（默认 500，范围 1-1000）
+- ✨ **动态分页优化**：移除硬编码的 100 篇限制，基于 `max_results` 动态计算
+- ✨ **性能日志**：自动记录 >100 篇结果的请求执行时间
+- 🔧 **LLM 提示更新**：推荐 10/20/50 篇，支持最大 200（同步）或 500（异步）
+- ⚡ **响应时间优化**：更高效的分页策略，减少不必要的 API 调用
+- ✅ 100% 向后兼容 v1.3（默认 `max_results=10` 不变）
+
+### v1.3 (2025-11-16)
+- ✨ **新增 PDF URL 字段** (`pdf_url` 字段)
+- ✨ **Semantic Scholar**: 从 `openAccessPdf.url` 提取 PDF 链接 (~60% 覆盖率)
+- ✨ **OpenAlex**: 从 `primary_location.pdf_url` 提取 PDF 链接 (~40% 覆盖率)
+- ✨ **arXiv**: 自动生成 PDF URL (100% 覆盖率)
+- ✅ 100% 向后兼容 v1.2（新字段为可选）
 
 ### v1.2 (2025-11-16)
 - ✨ **新增中文进度描述** (`stage_description` 字段)
@@ -1285,5 +1557,5 @@ if (failedSources.length > 0) {
 ---
 
 **文档更新时间**: 2025-11-16
-**API 版本**: v1.2
+**API 版本**: v1.4
 **维护者**: PaperFinder Team

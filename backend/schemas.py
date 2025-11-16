@@ -197,6 +197,76 @@ class WorkspaceResponse(BaseModel):
     class Config:
         from_attributes = True
 
+# ============ 搜索代理相关 ============
+class SourceProgress(BaseModel):
+    """Individual source progress status"""
+    source: str
+    status: str  # querying|completed|failed
+    result_count: Optional[int] = None
+    error: Optional[str] = None
+
+class ProgressInfo(BaseModel):
+    """Overall search progress information"""
+    overall_percent: int
+    stage: str  # created|parsing|searching|ranking|completed|failed
+    stage_description: str
+    sources: Optional[List[SourceProgress]] = None
+
+class TaskStatus(BaseModel):
+    """Search task status response"""
+    task_id: str
+    status: str  # created|parsing|searching|ranking|completed|failed
+    progress: Optional[ProgressInfo] = None
+    results: Optional[dict] = None  # Present when completed
+    error: Optional[str] = None  # Present when failed
+
+class SearchAgentPaper(BaseModel):
+    """Paper result from search agent service"""
+    paper_id: str
+    title: str
+    authors: List[dict]
+    publication_year: Optional[int] = None
+    venue: Optional[str] = None
+    abstract: Optional[str] = None
+    citation_count: int = 0
+    influential_citations: Optional[int] = None
+    first_author_hindex: Optional[int] = None
+    pdf_url: Optional[str] = None
+    open_access: bool = False
+    source: str  # semantic_scholar|openalex|arxiv|pubmed
+    relevance_score: Optional[float] = None
+
+class SearchAgentResult(BaseModel):
+    """Complete search result from search agent"""
+    query: str
+    max_results: int
+    papers: List[SearchAgentPaper]
+    total_found: int
+    sources_queried: List[str]
+
+class PaperSearchResult(BaseModel):
+    """Enhanced paper search result with agent metadata - matches search_api.md format"""
+    id: Optional[str] = None
+    title: str
+    authors: Optional[List[str]] = None  # Array of author names
+    abstract: Optional[str] = None
+    year: Optional[int] = None  # Renamed from publication_year to match API
+    doi: Optional[str] = None
+    journal: Optional[str] = None  # Renamed from venue
+    url: Optional[str] = None
+    pdf_url: Optional[str] = None
+    citations: Optional[int] = None  # Renamed from citation_count
+    influential_citations: Optional[int] = None
+    open_access: Optional[bool] = None
+    publication_types: Optional[List[str]] = None
+    publication_date: Optional[str] = None
+    fields_of_study: Optional[List[str]] = None
+    first_author_hindex: Optional[int] = None
+    # Legacy/compatibility fields
+    semantic_scholar_id: Optional[str] = None
+    source: Optional[str] = None
+    relevance_score: Optional[float] = None
+
 # ============ 通用响应 ============
 class SuccessResponse(BaseModel):
     success: bool = True

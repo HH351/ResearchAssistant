@@ -12,7 +12,8 @@ from routers import (
     session_router,
     idea_router,
     workspace_router,
-    summary_router
+    summary_router,
+    search_router
 )
 
 # 创建数据库表
@@ -43,6 +44,7 @@ app.include_router(session_router.router)
 app.include_router(idea_router.router)
 app.include_router(workspace_router.router)
 app.include_router(summary_router.router)
+app.include_router(search_router.router)
 
 @app.get("/")
 async def root():
