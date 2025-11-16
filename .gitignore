@@ -112,4 +112,9 @@ htmlcov/
 # pnpm-lock.yaml
 # poetry.lock
 
-.roo
+/.roo
+/.serena
+.mcp.json
+.roomodes
+AGENTS.md
+SUMMARY_API_UPDATES.md
