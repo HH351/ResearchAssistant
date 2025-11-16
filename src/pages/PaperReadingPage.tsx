@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo, memo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { useMindmapState } from '../hooks/useMindmapState';
@@ -41,6 +41,8 @@ import { MindmapNode, MindmapSummary, MindmapArrow } from '../types';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
+import 'react-pdf/dist/Page/TextLayer.css';
+import 'react-pdf/dist/Page/AnnotationLayer.css';
 
 // Set up PDF.js worker - use reliable CDN
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
@@ -232,6 +234,12 @@ export default function PaperReadingPage() {
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const pdfContainerRef = useRef<HTMLDivElement>(null);
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  // Performance optimization: only render visible pages + buffer
+  const PAGE_BUFFER = 3; // Render 3 pages before and after current page
+  const [visiblePageRange, setVisiblePageRange] = useState<{ start: number; end: number }>({ start: 1, end: 1 });
 
   // Fetch PDF as base64 JSON to avoid IDM interception (inspired by ParseAgent)
   useEffect(() => {
@@ -316,11 +324,127 @@ export default function PaperReadingPage() {
   // PDF document load success handler
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
+    // Initialize visible range to first page + buffer for smoother initial experience
+    const initialEnd = Math.min(numPages, 1 + PAGE_BUFFER);
+    setVisiblePageRange({ start: 1, end: initialEnd });
   };
 
   // Zoom functions
-  const zoomIn = () => setScale(prev => Math.min(prev + 0.2, 2.0));
+  const zoomIn = () => setScale(prev => Math.min(prev + 0.2, 2.5));
   const zoomOut = () => setScale(prev => Math.max(prev - 0.2, 0.5));
+
+  // Track if mouse is over PDF container
+  const [isMouseOverPDF, setIsMouseOverPDF] = useState(false);
+
+  // Optimized zoom with RAF throttling for 60fps updates
+  const zoomRAFRef = useRef<number | null>(null);
+  const pendingScaleRef = useRef<number>(scale);
+  const lastUpdateTimeRef = useRef<number>(0);
+
+  // Ctrl + Mouse Wheel zoom handler (global to ensure preventDefault works)
+  useEffect(() => {
+    const handleWheel = (e: WheelEvent) => {
+      // Only handle if mouse is over PDF container and Ctrl/Cmd is pressed
+      if (isMouseOverPDF && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault(); // Prevent browser zoom
+        e.stopPropagation(); // Stop event propagation
+
+        // Calculate new scale immediately
+        const zoomDelta = e.deltaY < 0 ? 0.1 : -0.1;
+        pendingScaleRef.current = Math.max(0.5, Math.min(2.5, pendingScaleRef.current + zoomDelta));
+
+        // Throttle updates to ~60fps using requestAnimationFrame
+        if (!zoomRAFRef.current) {
+          zoomRAFRef.current = requestAnimationFrame((currentTime) => {
+            // Ensure minimum 16ms between updates (~60fps)
+            if (currentTime - lastUpdateTimeRef.current >= 16) {
+              setScale(pendingScaleRef.current);
+              lastUpdateTimeRef.current = currentTime;
+            }
+            zoomRAFRef.current = null;
+          });
+        }
+      }
+    };
+
+    // Add to document level with passive: false to ensure preventDefault works
+    document.addEventListener('wheel', handleWheel, { passive: false });
+
+    return () => {
+      document.removeEventListener('wheel', handleWheel);
+      if (zoomRAFRef.current) {
+        cancelAnimationFrame(zoomRAFRef.current);
+      }
+    };
+  }, [isMouseOverPDF]);
+
+  // Sync pendingScaleRef when scale changes externally (button clicks)
+  useEffect(() => {
+    pendingScaleRef.current = scale;
+  }, [scale]);
+
+  // Scroll to specific page
+  const scrollToPage = useCallback((pageNumber: number) => {
+    const pageElement = pageRefs.current.get(pageNumber);
+    if (pageElement && pdfContainerRef.current) {
+      const container = pdfContainerRef.current;
+      const elementTop = pageElement.offsetTop;
+      const containerTop = container.offsetTop;
+
+      container.scrollTo({
+        top: elementTop - containerTop - 20, // 20px offset for better visibility
+        behavior: 'smooth'
+      });
+    }
+  }, []);
+
+  // Update visible page range when current page changes
+  useEffect(() => {
+    if (!numPages) return;
+
+    const start = Math.max(1, currentPage - PAGE_BUFFER);
+    const end = Math.min(numPages, currentPage + PAGE_BUFFER);
+
+    setVisiblePageRange({ start, end });
+  }, [currentPage, numPages, PAGE_BUFFER]);
+
+  // Track current visible page with Intersection Observer (optimized)
+  useEffect(() => {
+    if (!pdfContainerRef.current || !numPages) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout>;
+
+    const observerOptions = {
+      root: pdfContainerRef.current,
+      rootMargin: '-40% 0px -40% 0px', // Trigger when page is near center
+      threshold: 0.1 // Require at least 10% visibility
+    };
+
+    const observerCallback = (entries: IntersectionObserverEntry[]) => {
+      // Debounce to avoid excessive updates during fast scrolling
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            const pageNum = parseInt(entry.target.getAttribute('data-page-number') || '1');
+            setCurrentPage(pageNum);
+          }
+        });
+      }, 100); // 100ms debounce
+    };
+
+    const observer = new IntersectionObserver(observerCallback, observerOptions);
+
+    // Observe all page containers (including placeholders)
+    pageRefs.current.forEach((pageElement) => {
+      observer.observe(pageElement);
+    });
+
+    return () => {
+      clearTimeout(debounceTimer);
+      observer.disconnect();
+    };
+  }, [numPages]);
 
   // Mindmap state
   const [mindmapData, setMindmapData] = useState<MindmapNode[]>([]);
@@ -518,7 +642,7 @@ export default function PaperReadingPage() {
                 // Auto-navigate to PDF page if the node has a page number
                 if (mindmapNode.page_number && numPages) {
                   const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
-                  setCurrentPage(targetPage);
+                  scrollToPage(targetPage);
                 }
               }
             }
@@ -766,11 +890,11 @@ export default function PaperReadingPage() {
         // Auto-navigate to PDF page if the node has a page number
         if (mindmapNode.page_number && numPages) {
           const targetPage = Math.max(1, Math.min(mindmapNode.page_number, numPages));
-          setCurrentPage(targetPage);
+          scrollToPage(targetPage);
         }
       }
     }
-  }, [mindmapData, numPages, selectedNodeId]);
+  }, [mindmapData, numPages, selectedNodeId, scrollToPage]);
 
   // Load paper data
   useEffect(() => {
@@ -1217,9 +1341,10 @@ export default function PaperReadingPage() {
           <div className="bg-white border-b border-neutral-200 px-4 py-2 flex items-center justify-between shrink-0">
             <div className="flex items-center space-x-3">
               <button
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                onClick={() => scrollToPage(Math.max(1, currentPage - 1))}
                 disabled={currentPage <= 1}
                 className="p-1 hover:bg-neutral-100 rounded disabled:opacity-50"
+                title="上一页"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1227,9 +1352,10 @@ export default function PaperReadingPage() {
                 {currentPage} / {numPages || '?'}
               </span>
               <button
-                onClick={() => setCurrentPage(prev => Math.min(numPages || 1, prev + 1))}
+                onClick={() => scrollToPage(Math.min(numPages || 1, currentPage + 1))}
                 disabled={currentPage >= (numPages || 1)}
                 className="p-1 hover:bg-neutral-100 rounded disabled:opacity-50"
+                title="下一页"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1247,7 +1373,12 @@ export default function PaperReadingPage() {
           </div>
 
           {/* PDF render area */}
-          <div className="flex-1 overflow-auto p-4 flex flex-col items-center">
+          <div
+            ref={pdfContainerRef}
+            className="flex-1 overflow-auto p-4 flex flex-col items-center"
+            onMouseEnter={() => setIsMouseOverPDF(true)}
+            onMouseLeave={() => setIsMouseOverPDF(false)}
+          >
             {pdfUrl ? (
               pdfLoading ? (
                 <div className="flex-1 flex items-center justify-center">
@@ -1264,39 +1395,84 @@ export default function PaperReadingPage() {
                   loading={<div className="text-small text-neutral-500">Rendering PDF...</div>}
                   error={<div className="text-small text-red-500">Failed to render PDF</div>}
                 >
-                  <div className="relative">
-                    <Page
-                      pageNumber={currentPage}
-                      scale={scale}
-                      renderTextLayer={false}
-                      renderAnnotationLayer={false}
-                    />
+                  <div className="space-y-4">
+                    {numPages && Array.from({ length: numPages }, (_, index) => index + 1).map((pageNum) => {
+                      // Only render pages within visible range for performance
+                      const shouldRender = pageNum >= visiblePageRange.start && pageNum <= visiblePageRange.end;
 
-                    {/* Highlight overlay */}
-                    {hasCoordinates && highlightBoxes
-                      .filter(box => box.page === currentPage && box.nodeId === selectedNodeId)
-                      .map((box, index) => {
-                        const [xMin, yMin, xMax, yMax] = box.bbox;
-                        return (
-                          <div
-                            key={index}
-                            onClick={() => handleHighlightClick(box.nodeId)}
-                            style={{
-                              position: 'absolute',
-                              left: `${xMin * scale}px`,
-                              top: `${yMin * scale}px`,
-                              width: `${(xMax - xMin) * scale}px`,
-                              height: `${(yMax - yMin) * scale}px`,
-                              backgroundColor: 'rgba(255, 215, 0, 0.3)',
-                              border: '2px solid #FFD700',
-                              cursor: 'pointer',
-                              pointerEvents: 'auto',
-                              transition: 'all 0.2s ease',
-                            }}
-                            className="hover:bg-yellow-400/40"
-                          />
-                        );
-                      })}
+                      return (
+                        <div
+                          key={pageNum}
+                          ref={(el) => {
+                            if (el) {
+                              pageRefs.current.set(pageNum, el);
+                            } else {
+                              pageRefs.current.delete(pageNum);
+                            }
+                          }}
+                          data-page-number={pageNum}
+                          className="relative"
+                          style={{
+                            // Use min-height for placeholder to prevent layout shift
+                            minHeight: shouldRender ? 'auto' : `${1100 * scale}px`
+                          }}
+                        >
+                          {shouldRender ? (
+                            <>
+                              <Page
+                                pageNumber={pageNum}
+                                scale={scale}
+                                renderTextLayer={true}
+                                renderAnnotationLayer={true}
+                              />
+
+                              {/* Highlight overlay for this page */}
+                              {hasCoordinates && highlightBoxes
+                                .filter(box => box.page === pageNum && box.nodeId === selectedNodeId)
+                                .map((box, index) => {
+                                  const [xMin, yMin, xMax, yMax] = box.bbox;
+                                  return (
+                                    <div
+                                      key={index}
+                                      onClick={() => handleHighlightClick(box.nodeId)}
+                                      style={{
+                                        position: 'absolute',
+                                        left: `${xMin * scale}px`,
+                                        top: `${yMin * scale}px`,
+                                        width: `${(xMax - xMin) * scale}px`,
+                                        height: `${(yMax - yMin) * scale}px`,
+                                        backgroundColor: 'rgba(255, 215, 0, 0.3)',
+                                        border: '2px solid #FFD700',
+                                        cursor: 'pointer',
+                                        pointerEvents: 'auto',
+                                        transition: 'all 0.2s ease',
+                                        zIndex: 10,
+                                      }}
+                                      className="hover:bg-yellow-400/40"
+                                      title="点击跳转到思维导图节点"
+                                    />
+                                  );
+                                })}
+
+                              {/* Page number indicator */}
+                              <div className="absolute top-2 right-2 bg-black/50 text-white px-2 py-1 rounded text-xs">
+                                {pageNum}
+                              </div>
+                            </>
+                          ) : (
+                            /* Placeholder for unrendered pages */
+                            <div
+                              className="flex items-center justify-center bg-neutral-100 border border-neutral-200 rounded"
+                              style={{ height: `${1100 * scale}px` }}
+                            >
+                              <div className="text-neutral-400 text-sm">
+                                Page {pageNum}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </Document>
               ) : null
