@@ -7,10 +7,30 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies
 node_modules
 dist
 dist-ssr
 *.local
+
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+*$py.class
 
 # Editor directories and files
 .vscode/*
@@ -22,15 +42,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.env
-/backend/routers/__pycache__
-MIGRATION_PROGRESS.md
-/backend/__pycache__
+*.swp
+*.swo
+*~
 
-# Python cache
-__pycache__/
-*.pyc
-*.pyo
+# Environment variables
+.env
+.env.local
+.env.*.local
 
 # Upload directory
 /backend/uploads/
@@ -38,6 +57,10 @@ __pycache__/
 # Temporary scripts
 clear_*.sql
 clear_*.py
+temp_*.py
+temp_*.js
+debug_*.py
+test_script_*.py
 
 # TypeScript build info
 tsconfig.tsbuildinfo
@@ -46,3 +69,45 @@ tsconfig.tsbuildinfo
 *.png
 !public/*.png
 !src/assets/*.png
+
+# Claude Code related (AI guidance files)
+CLAUDE.md
+CLAUDE-*.md
+.claude/
+claudedocs/
+
+# OpenSpec proposals (if not needed in version control)
+openspec/changes/*/
+
+# Backup directories
+backups/
+backup/
+*.backup
+*.bak
+
+# Database dumps
+*.sql.dump
+*.db.backup
+
+# OS specific
+Thumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Migration tracking (project-specific temp files)
+MIGRATION_PROGRESS.md
+
+# Coverage reports
+.coverage
+htmlcov/
+*.cover
+.hypothesis/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Lock files (optional, team decision)
+# package-lock.json
+# pnpm-lock.yaml
+# poetry.lock
