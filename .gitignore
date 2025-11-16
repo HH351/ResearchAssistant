@@ -111,3 +111,5 @@ htmlcov/
 # package-lock.json
 # pnpm-lock.yaml
 # poetry.lock
+
+.roo
