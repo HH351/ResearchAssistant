@@ -1,7 +1,8 @@
-# Summary API Capability
+# summary-api Specification
 
-## ADDED Requirements
-
+## Purpose
+TBD - created by archiving change integrate-summary-api. Update Purpose after archive.
+## Requirements
 ### Requirement: Summary style buttons
 The system SHALL provide three summary style buttons (blog, beginner, professional) positioned above the QA chat input field.
 
@@ -98,10 +99,8 @@ WHEN the user wants to ask a different question
 THEN summary generation can be cancelled
 AND normal Q&A chat functionality remains available
 
-## MODIFIED Requirements
-
 ### Requirement: Chat input area enhancement
-The existing chat input area SHALL be modified to accommodate summary buttons without disrupting current functionality.
+The chat input area SHALL accommodate summary buttons without disrupting current functionality.
 
 #### Scenario: Button positioning
 GIVEN the QA chat interface is displayed
@@ -114,3 +113,4 @@ GIVEN the summary buttons are displayed
 WHEN users view the interface
 THEN buttons are visually distinct but not overwhelming
 AND the primary focus remains on the chat interaction
+
