@@ -34,7 +34,10 @@
 ### 外部服务
 - **LLM API**：阿里云通义千问 (Qwen)
 - **学术搜索**：Semantic Scholar API
-- **文档解析**：MinerU API
+- **Mind API**：思维导图生成服务 (localhost:8008)
+- **Summary API**：论文摘要生成服务 (localhost:8000)
+- **Search API**：论文搜索代理服务 (localhost:8066)
+- **Idea API**：研究想法生成服务 (localhost:8001)
 
 ## 📋 前提条件
 
@@ -62,7 +65,7 @@ mysql -u root -p
 CREATE DATABASE research_assistant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 # 执行初始化脚本
-source backend/init_db.sql;
+source backend/research_assistant.sql;
 
 # 验证表结构
 USE research_assistant;
@@ -91,7 +94,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-后端将在 http://localhost:8000 启动
+后端将在 http://localhost:8006 启动
 
 ### 4. 前端配置
 
@@ -136,17 +139,17 @@ python test_cookie_auth.py
 
 ```bash
 # 测试获取用户信息
-curl -X GET http://localhost:8000/auth/me \
+curl -X GET http://localhost:8006/auth/me \
   -H "Cookie: userId=test-user-123"
 
 # 测试创建工作空间
-curl -X POST http://localhost:8000/workspaces/ \
+curl -X POST http://localhost:8006/workspaces/ \
   -H "Content-Type: application/json" \
   -H "Cookie: userId=test-user-123" \
   -d '{"name":"测试工作空间","description":"测试"}'
 
 # 测试获取工作空间列表
-curl -X GET http://localhost:8000/workspaces/ \
+curl -X GET http://localhost:8006/workspaces/ \
   -H "Cookie: userId=test-user-123"
 ```
 
@@ -156,17 +159,44 @@ curl -X GET http://localhost:8000/workspaces/ \
 research-assistant/
 ├── backend/                 # 后端服务
 │   ├── agents/             # AI 智能体模块
+│   │   ├── paperfinder/    # 论文搜索智能体
+│   │   ├── paperidea/      # 论文想法生成智能体
+│   │   └── paperreader/    # 论文阅读和思维导图生成智能体
 │   ├── routers/            # API 路由
+│   │   ├── auth_router.py
+│   │   ├── chat_router.py
+│   │   ├── idea_router.py
+│   │   ├── mindmap_router.py
+│   │   ├── papers_router.py
+│   │   ├── search_router.py    # 论文搜索路由
+│   │   ├── session_router.py
+│   │   ├── summary_router.py   # 摘要生成路由
+│   │   └── workspace_router.py
+│   ├── services/           # 服务层
+│   │   ├── ai_service_client.py  # AI 服务基础客户端
+│   │   ├── idea_service.py       # 想法生成服务
+│   │   ├── mind_service.py       # 思维导图服务
+│   │   └── search_service.py     # 搜索服务
 │   ├── models.py           # 数据模型
+│   ├── schemas.py          # Pydantic schemas
 │   ├── auth.py             # 认证逻辑
+│   ├── config.py           # 配置管理
+│   ├── database.py         # 数据库连接
+│   ├── dependencies.py     # 依赖注入
 │   ├── main.py             # 应用入口
-│   ├── init_db.sql         # 数据库初始化脚本
+│   ├── research_assistant.sql  # 数据库初始化脚本
 │   └── requirements.txt    # Python 依赖
 ├── src/                    # 前端源码
 │   ├── components/         # React 组件
 │   ├── contexts/           # React Context
 │   ├── hooks/              # 自定义 Hooks
 │   ├── lib/                # 工具库
+│   ├── pages/              # 页面组件
+│   │   ├── APITestPage.tsx
+│   │   ├── PaperReadingPage.tsx
+│   │   ├── WorkspaceDetailPage.tsx
+│   │   └── WorkspacesPage.tsx
+│   ├── types/              # TypeScript 类型定义
 │   ├── App.tsx             # 应用主组件
 │   └── main.tsx            # 应用入口
 ├── public/                 # 静态资源
@@ -186,6 +216,10 @@ research-assistant/
 ### 后端 (backend/.env)
 
 ```env
+# 服务器配置
+API_HOST=0.0.0.0
+API_PORT=8006
+
 # 数据库配置
 DATABASE_URL=mysql+pymysql://root:password@localhost:3306/research_assistant
 
@@ -202,8 +236,25 @@ LLM_MODEL=qwen-plus
 # Semantic Scholar API
 SEMANTIC_SCHOLAR_API_KEY=your-semantic-scholar-api-key
 
-# MinerU API
-MINERU_API_TOKEN=your-mineru-token
+# Mind API 配置
+MIND_API_HOST=localhost
+MIND_API_PORT=8008
+MIND_API_TIMEOUT=30.0
+MIND_API_MAX_RETRIES=3
+MIND_API_MAX_CONCURRENT=2
+
+# Summary API 配置
+SUMMARY_API_HOST=localhost
+SUMMARY_API_PORT=8000
+
+# Search API 配置
+SEARCH_API_HOST=localhost
+SEARCH_API_PORT=8066
+DEFAULT_PAPER_COUNT=10
+
+# Idea API 配置
+IDEA_API_HOST=localhost
+IDEA_API_PORT=8001
 
 # CORS 配置
 CORS_ORIGINS=http://localhost:5173,http://localhost:3000
@@ -232,7 +283,7 @@ DEV_USER_ID=0000000
 ### Q: 前端无法连接后端
 
 **A:** 确保：
-1. 后端正在运行 (http://localhost:8000)
+1. 后端正在运行 (http://localhost:8006)
 2. CORS 配置正确
 3. 检查浏览器控制台错误信息
 4. 防火墙未阻止端口
@@ -264,7 +315,7 @@ DEV_USER_ID=0000000
 ## 📚 相关文档
 
 - [快速启动指南](./QUICK_START.md) - 详细的启动步骤
-- [API 文档](http://localhost:8000/docs) - FastAPI 自动生成的 API 文档
+- [API 文档](http://localhost:8006/docs) - FastAPI 自动生成的 API 文档
 - [MinerU API 文档](./docs/MinerU_API_Documentation_Analysis.md)
 - [研究总结](./docs/Research_Summary.md)
 
