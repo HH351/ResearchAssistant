@@ -10,8 +10,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import Dict, Optional, List, Any
 
-from schemas import TaskState, TaskStatus, TaskProgress, SourceProgress, SourceStatus
-
+try:
+    from .schemas import TaskState, TaskStatus, TaskProgress, SourceProgress, SourceStatus
+except ImportError:
+    from schemas import TaskState, TaskStatus, TaskProgress, SourceProgress, SourceStatus
 logger = logging.getLogger("paper_survey.task_store")
 
 # Global in-memory storage

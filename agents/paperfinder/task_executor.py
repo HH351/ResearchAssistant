@@ -4,15 +4,31 @@ Background task execution for async search tasks.
 Orchestrates the full search pipeline with progress tracking.
 """
 
-import logging
-from typing import Dict, Any
 
-import config
-import task_store
-from llm_parser import parse_user_intent
-from search_multi import search_papers
-from ranking import rank_papers
-from schemas import TaskStatus
+import logging
+
+try:
+    from . import config
+    from . import task_store
+    from .llm_parser import parse_user_intent
+    from .search_multi import search_papers
+    from .ranking import rank_papers
+    from .author_hindex import fill_first_author_hindex_async
+    from .llm_filter import filter_papers_with_llm
+    from .schemas import TaskStatus
+except ImportError:
+    import config, task_store
+    from llm_parser import parse_user_intent
+    from search_multi import search_papers
+    from ranking import rank_papers
+    from author_hindex import fill_first_author_hindex_async
+    from llm_filter import filter_papers_with_llm
+    from schemas import TaskStatus
+
+"""
+2025-11/21 增加作者h-index以及 LLM 过滤环节
+
+"""
 
 logger = logging.getLogger("paper_survey.task_executor")
 
@@ -92,10 +108,31 @@ async def execute_search_task(task_id: str, user_query: str) -> None:
 
         try:
             papers_sorted = rank_papers(papers, mode=intent.sort_by)
-            papers_final = papers_sorted[:intent.max_results]
+            papers_ranked = papers_sorted[:intent.max_results]
         except Exception as e:
             logger.exception(f"Task {task_id}: Ranking failed")
             await task_store.fail_task(task_id, f"Ranking failed: {str(e)}")
+            return
+        
+        #========== Stage 4: Filtering ==========
+        await task_store.update_task_status(task_id, TaskStatus.filtering)
+        logger.info(f"Task {task_id}: filtering results")
+
+        try :
+            papers_filtered  = await filter_papers_with_llm(user_query,papers_ranked,20)
+        except Exception as e:
+            logger.exception(f"Task {task_id}: Filering failed")
+            await task_store.fail_task(task_id, f"Filering failed: {str(e)}")
+            return
+        #========== Stage 4: Filling authors` H-index ==========
+        await task_store.update_task_status(task_id, TaskStatus.filling_H_index)
+        logger.info(f"Task {task_id}: filling authors' H_index")
+
+        try :
+            papers_final  = await fill_first_author_hindex_async(papers_filtered)
+        except Exception as e:
+            logger.exception(f"Task {task_id}: filling authors' H_index failed")
+            await task_store.fail_task(task_id, f"filling authors' H_index failed: {str(e)}")
             return
 
         # ========== Build Response (same format as /search) ==========

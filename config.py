@@ -1,9 +1,10 @@
+#backend/config.py
 from pydantic_settings import BaseSettings
 from typing import List
 
 class Settings(BaseSettings):
     # 数据库配置
-    DATABASE_URL: str
+    DATABASE_URL:  str 
 
     # 服务器配置
     API_HOST: str = "0.0.0.0"

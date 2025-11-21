@@ -10,7 +10,10 @@ try:
 except Exception:
     LOCAL_TZ = timezone(timedelta(hours=8))
 
-from schemas import PaperMetadata, TOP_VENUES
+try:
+    from .schemas import PaperMetadata, TOP_VENUES
+except ImportError:
+    from schemas import PaperMetadata,TOP_VENUES
 
 
 # ---------- 场馆打分 ----------

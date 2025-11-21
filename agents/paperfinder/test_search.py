@@ -13,12 +13,14 @@ from typing import List, Dict, Any
 from pathlib import Path
 
 # 导入项目模块
-from llm_parser import parse_user_intent
+
 #rom s2_client import search_papers
 from search_multi import search_papers
 from ranking import rank_papers
 from schemas import SearchIntent, PaperMetadata
-from fill_author_citation_info import fill_first_author_hindex_async
+from llm_filter import filter_papers_with_llm
+from author_hindex  import fill_first_author_hindex_async
+
 
 
 # ========== 测试用例定义 ==========
@@ -26,19 +28,19 @@ TEST_QUERIES = [
     #"找一些2022到2023关于大语言模型的论文，发表在NeurIPS或ICLR",
     # "深度学习目标检测综述，CVPR会议，最近三年",
     # "深度学习目标检测综述，最近三年",
-    # "深度学习目标检测综述",
+    #"深度学习目标检测综述",
     # "Transformer架构的最新研究，要求有PDF，按引用数排序",
-    # "多模态学习在医学图像中的应用",
-    #"强化学习与机器人控制，2025年", #
+    #"多模态学习在医学图像中的应用",
+    "强化学习与机器人控制，2025年", #
     # "图神经网络在推荐系统中的应用，需要开源PDF",
     # "自然语言处理中的few-shot learning",
-    "计算机视觉中的对抗样本攻击与防御",
+    # "计算机视觉中的对抗样本攻击与防御",
     # "Could you give me examples of research that developed datasets for molecular force field prediction?"
     # Which works are focused on online unsupervised skill discovery for hierarchical RL?"
      ## 物理、化学、生物相关检索
-    # "材料科学中石墨烯的储能应用综述，最近五年",
+    #"材料科学中石墨烯的储能应用综述",
     # "蛋白质结构预测的最新进展，要求有PDF",
-    # "量子计算在材料模拟中的应用研究",
+    #"量子计算在材料模拟中的应用研究",
     # "CRISPR 基因编辑技术的安全性评估",
     # "单细胞测序在肿瘤微环境研究中的应用",
     # "钙钛矿太阳能电池稳定性问题及改进方法",
@@ -108,6 +110,7 @@ class TestLogger:
                         "first_author_hindex": p.first_author_hindex,  #作者的知名信息
                         "year": p.year,
                         "publication_date": p.publication_date,  #
+                        "abstract": p.abstract,  #
                         "venue": p.journal,   #
                         "citations": p.citations,   
                         "influential_citations": p.influential_citations,   #
@@ -265,7 +268,7 @@ async def test_single_query(query: str, logger: TestLogger):
         # 手动解析为 SearchIntent（避免重复调用）
         data = _safe_json(llm_raw)
         data.setdefault("must_have_pdf", False)
-        data.setdefault("max_results", 10)
+        data.setdefault("max_results", 20)
         data.setdefault("sort_by", "relevance")
         intent = SearchIntent(**data)
         print(f"✓ 解析完成: {intent.any_groups}")
@@ -277,10 +280,19 @@ async def test_single_query(query: str, logger: TestLogger):
         
         # 3. 排序和截断 
         print("⏳ 排序和截断...")
-        papers_sorted = rank_papers(papers, mode=intent.sort_by)
-        papers_final_without_author_info = papers_sorted[:intent.max_results]
-        print(f"✓ 截断完成,开始填充作者引用信息...")
-        papers_final = await fill_first_author_hindex_async(papers_final_without_author_info)
+        papers_sorted = await rank_papers(papers, mode=intent.sort_by)
+        papers_topk = papers_sorted[:intent.max_results * 2]  # 先多留一点，给 LLM 过滤用
+        max_papers_per_call = 20
+        print(f"✓ 初步截断完成，共 {len(papers_topk)} 篇候选，开始 LLM 语义过滤...")
+        papers_filtered = await filter_papers_with_llm(
+            query=query,
+            papers=papers_topk,
+            max_papers_per_call = 20
+        )
+
+        print(f"✓ LLM 过滤完成，剩余 {len(papers_filtered)} 篇，开始填充作者引用信息...")
+        papers_final = await fill_first_author_hindex_async(papers_filtered)
+       
         print(f"✓ 最终返回: {len(papers_final)} 篇论文")
         
         # 4. 记录结果
@@ -329,12 +341,7 @@ async def main():
     print("=" * 80)
     print(f"\n共有 {len(TEST_QUERIES)} 个测试用例\n")
     
-    # 检查环境变量
-    if not os.getenv("OPENAI_API_KEY"):
-        print("⚠️  警告: OPENAI_API_KEY 未设置")
-    
-    if not os.getenv("S2_API_KEY"):
-        print("⚠️  警告: S2_API_KEY 未设置（将使用默认速率限制）")
+   
     
     logger = TestLogger()
     

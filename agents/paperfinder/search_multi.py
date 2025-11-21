@@ -28,9 +28,12 @@ from typing import Dict, Any, List, Optional, Tuple, Callable, Awaitable
 from datetime import datetime, date
 import xml.etree.ElementTree as ET
 
-from config import S2_BASE, S2_API_KEY, S2_RPS,OPENALEX_URL, CROSSREF_URL, ARXIV_URL, PUBMED_EUTILS, EUPMC_URL
-from schemas import PaperMetadata, SearchIntent
-
+try:
+    from .config import S2_BASE, S2_API_KEY, S2_RPS,OPENALEX_URL, CROSSREF_URL, ARXIV_URL, PUBMED_EUTILS, EUPMC_URL
+    from .schemas import PaperMetadata, SearchIntent
+except ImportError:
+    from config import S2_BASE, S2_API_KEY, S2_RPS,OPENALEX_URL, CROSSREF_URL, ARXIV_URL, PUBMED_EUTILS, EUPMC_URL
+    from schemas import PaperMetadata, SearchIntent 
 
 logger = logging.getLogger("paper_survey.s2")
 

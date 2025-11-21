@@ -2,24 +2,32 @@
 
 from fastapi import FastAPI, Query, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-import config  # 确保 .env 文件被加载
-from llm_parser import parse_user_intent
-#from s2_client import search_papers
-from search_multi import search_papers
-from ranking import rank_papers
-from schemas import PaperMetadata, SearchTaskRequest  # 和可选的 SearchResponse
-import json, os
-from logging_setup import setup_logging
-import task_store
-import task_executor
-import logging
+import os,  logging
+
+# 兼容导入：既支持包模式也支持脚本模式
+try:
+    from . import config
+    from .logging_setup import setup_logging
+    from .llm_parser import parse_user_intent
+    from .search_multi import search_papers
+    from .ranking import rank_papers
+    from .schemas import  SearchTaskRequest
+    from . import task_store, task_executor
+except ImportError:
+    import config
+    from logging_setup import setup_logging
+    from llm_parser import parse_user_intent
+    from search_multi import search_papers
+    from ranking import rank_papers
+    from schemas import  SearchTaskRequest
+    import task_store, task_executor
 
 logger = logging.getLogger("paper_survey.main")
-
 
 setup_logging(os.getenv("LOG_LEVEL", "DEBUG"))
 
 app = FastAPI(title="PaperFinder Agent")
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -182,3 +190,11 @@ async def get_task_status(task_id: str):
         response["errors"] = task.errors
 
     return response
+
+# 让本目录下 `python main.py` 也能直接跑起来
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=8066, reload=True)
+"""在包模式用 uvicorn backend.agents.paperfinder.main:app 时不会执行；
+
+在 paperfinder/ 目录下用 python main.py 时会触发本地 uvicorn main:app。"""

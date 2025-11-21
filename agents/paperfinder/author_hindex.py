@@ -3,9 +3,13 @@ import asyncio
 from typing import List, Optional, Tuple, Dict
 import httpx
 import logging
-from schemas import PaperMetadata
-from config import OPENALEX_AUTHORS, OPENALEX_MAILTO
-
+try:
+    from .schemas import PaperMetadata
+    from .config import OPENALEX_AUTHORS, OPENALEX_MAILTO
+except ImportError:
+    from schemas import PaperMetadata
+    from config import OPENALEX_AUTHORS, OPENALEX_MAILTO
+    
 logger = logging.getLogger("paper_survey.author_hindex")
 
 

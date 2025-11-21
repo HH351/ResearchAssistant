@@ -3,9 +3,14 @@ import json, logging, re
 from datetime import datetime
 from typing import Any, Dict, List
 from openai import OpenAI
-from schemas import SearchIntent, TOP_VENUES  , FOS_TO_SOURCES
-from config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
-
+try:
+    # 包模式导入
+    from .schemas import SearchIntent, TOP_VENUES, FOS_TO_SOURCES
+    from .config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
+except ImportError:
+    # 脚本模式导入
+    from schemas import SearchIntent, TOP_VENUES, FOS_TO_SOURCES
+    from config import OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
 
 logger = logging.getLogger("paper_survey.llm_parser")
 
@@ -58,7 +63,7 @@ SYSTEM = (
     "【其它约束】\n"
     "- must_have_pdf：true/false（需要可下载/开源 PDF→true；未提及→false）。\n"
     "- min_influential_citations null（仅按有影响力引用数做阈值，未提及→null）。\n"
-    "- max_results：整数，推荐 10/20/50；支持最大 200（同步 /search）或 500（异步 /tasks/search）；未提及→10。\n"
+    "- max_results：整数，推荐 10/20/30；未提及→20。\n"
     "\n"
     "【排序策略 sort_by】\n"
     "- 允许值：relevance / citationCount / publicationDate（区分大小写按示例输出）。\n"
@@ -96,7 +101,7 @@ SYSTEM = (
     "  \"must_have_pdf\": true,\n"
     "  \"publication_types\": [\"Review\"],\n"
     "  \"min_influential_citations\": null,\n"
-    "  \"max_results\": 10,\n"
+    "  \"max_results\": 20,\n"
     "  \"sort_by\": \"relevance\",\n"
     "  \"language\": null\n"
     "}\n"
@@ -114,7 +119,7 @@ SYSTEM = (
     "  \"must_have_pdf\": false,\n"
     "  \"publication_types\": [],\n"
     "  \"min_influential_citations\": null,\n"
-    "  \"max_results\": 10,\n"
+    "  \"max_results\": 20,\n"
     "  \"sort_by\": \"relevance\",\n"
     "  \"language\": null\n"
     "}\n"
@@ -122,32 +127,46 @@ SYSTEM = (
     "请严格按照此 JSON 结构输出，并尽量填满所有字段，确保类型与集合约束正确。"
 )
 
-# _CANON_BY_LOWER = {c.lower(): c for c in CANONICAL_FOS}
-# def normalize_fos(fos_in: List[str]) -> List[str]:
-#     """
-#     - 验证LLM输出的领域field 非法项直接忽略
-#     - 去重并保持原有顺序
-#     -LLM大概率不会出错吧
-#     """
-#     out, seen = [], set()
-#     for x in fos_in or []:
-#         key = str(x).strip().lower()
-#         canon = _CANON_BY_LOWER.get(key)
-#         if canon and canon not in seen:
-#             out.append(canon)
-#             seen.add(canon)
-#     return out
+
 
 
 def _safe_json(text: str) -> Dict[str, Any]:
     """
     尝试检查LLM 输出的 JSON 字符串，失败则返回空字典并记录日志。
+    会先去掉形如 ```json ... ``` 或 ``` ... ``` 的 Markdown 代码块包裹。
     """
+    raw = text.strip()
+
+    # 处理 ```json ... ``` 或 ``` ... ``` 这种包裹
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if lines:
+            # 去掉第一行 ``` 或 ```json
+            first = lines[0].strip()
+            if first.startswith("```"):
+                lines = lines[1:]
+        if lines:
+            # 如果最后一行还是 ```，也去掉
+            last = lines[-1].strip()
+            if last.startswith("```"):
+                lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+
+    # 如果前面依然还有一些说明文字，可以再做一次兜底：
+    # 尝试截取从第一个 "{" 到最后一个 "}" 的内容
+    candidate = raw
+    if "{" in raw and "}" in raw:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            candidate = raw[start:end+1]
+
     try:
-        return json.loads(text)
+        return json.loads(candidate)
     except Exception as e:
         logger.warning(f"LLM JSON parse failed: {e}; text={text[:200]}")
         return {}
+
 
 
 async def parse_user_intent(user_input: str) -> SearchIntent:

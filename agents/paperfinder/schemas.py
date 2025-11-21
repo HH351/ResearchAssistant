@@ -88,6 +88,8 @@ class TaskStatus(str, Enum):
     parsing = "parsing"
     searching = "searching"
     ranking = "ranking"
+    filtering= "filtering"
+    filling_H_index = "filling_H_index"
     completed = "completed"
     failed = "failed"
 
