@@ -12,7 +12,7 @@ import sys
 sys.path.append('..')
 from database import get_db
 from models import User, SearchHistory
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from config import settings
 from dependencies import get_search_service
 from services.search_service import SearchService
@@ -49,6 +49,7 @@ class CreateTaskResponse(BaseModel):
 async def create_search_task(
     request: SearchRequest,
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=1)),
     search_service: SearchService = Depends(get_search_service)
 ):
     """
@@ -111,6 +112,7 @@ async def create_search_task(
 async def search_papers(
     request: SearchRequest,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     search_service: SearchService = Depends(get_search_service),
     db: Session = Depends(get_db)
 ):
@@ -201,6 +203,7 @@ async def search_papers(
 async def get_search_task_status(
     task_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     search_service: SearchService = Depends(get_search_service)
 ):
     """

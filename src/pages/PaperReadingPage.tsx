@@ -37,7 +37,7 @@ import { toast } from 'sonner';
 
 import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, API_BASE_URL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { MindmapNode, MindmapSummary, MindmapArrow } from '../types';
+import type { MindmapNode, MindmapSummary, MindmapArrow } from '../lib/api';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
@@ -533,7 +533,7 @@ export default function PaperReadingPage() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatCollapsed, setChatCollapsed] = useState(false);
-  const [chatMode, setChatMode] = useState<'qa' | 'idea_generation'>('qa');
+  const [chatMode, setChatMode] = useState<'qa' | 'idea'>('qa');
   const [question, setQuestion] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(false);
@@ -546,7 +546,7 @@ export default function PaperReadingPage() {
   const [ideaTaskStatus, setIdeaTaskStatus] = useState<any>(null);
   const [ideaPolling, setIdeaPolling] = useState(false);
   const [ideaPollingInterval, setIdeaPollingInterval] = useState(2000);
-  const ideaPollingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const ideaPollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Summary state
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -848,7 +848,7 @@ export default function PaperReadingPage() {
     try {
       const paper = await paperAPI.get(id);
       setPaper(paper);
-      setPdfUrl(paper.effective_pdf_url);
+      setPdfUrl(paper.effective_pdf_url || null);
     } catch (error) {
       console.error('Error loading paper:', error);
     } finally {
@@ -866,8 +866,8 @@ export default function PaperReadingPage() {
       const arrowsResult = await mindmapAPI.getArrows(id);
 
       setMindmapData(nodesData || []);
-      setSummaries(summariesResult.data || []);
-      setArrows(arrowsResult.data || []);
+      setSummaries(summariesResult || []);
+      setArrows(arrowsResult || []);
     } catch (error) {
       console.error('Error loading mindmap data:', error);
       setMindmapData([]);
@@ -1066,7 +1066,7 @@ export default function PaperReadingPage() {
     setQuestion('');
 
     // Handle idea generation mode differently
-    if (chatMode === 'idea_generation') {
+    if (chatMode === 'idea') {
       setChatLoading(true);
       const userMessage = { role: 'user', content: currentQuestion };
       setChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '🔄 正在提交想法生成任务...' }]);
@@ -1129,9 +1129,9 @@ export default function PaperReadingPage() {
       // Send message using FastAPI with streaming
       const responseStream = await chatAPI.sendMessage({
         paper_id: id!,
-        node_id: selectedNode?.node_id || null,
+        node_id: selectedNode?.node_id || undefined,
         question: currentQuestion,
-        session_id: sessionId,
+        session_id: sessionId || undefined,
         conversation_type: chatMode,
         context: selectedNode?.content || '',
         generate_title: isFirstMessage,
@@ -1869,9 +1869,9 @@ export default function PaperReadingPage() {
                         <span>Q&A</span>
                       </button>
                       <button
-                        onClick={() => setChatMode('idea_generation')}
+                        onClick={() => setChatMode('idea')}
                         className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-small font-medium transition-colors ${
-                          chatMode === 'idea_generation'
+                          chatMode === 'idea'
                             ? 'bg-purple-500 text-white'
                             : 'text-neutral-600 hover:bg-neutral-100'
                         }`}

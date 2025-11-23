@@ -5,7 +5,7 @@ sys.path.append('..')
 from database import get_db
 from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow
 from schemas import ParsePDFRequest, MindmapNodeResponse
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from dependencies import get_mind_service
 from services.ai_service_client import AIServiceError
 from services.mind_service import MindService
@@ -114,6 +114,7 @@ async def parse_pdf_to_mindmap(
     request: ParsePDFRequest,
     mind_service: MindService = Depends(get_mind_service),
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
     db: Session = Depends(get_db)
 ):
     """
@@ -187,7 +188,8 @@ async def parse_pdf_to_mindmap(
 async def get_mindmap_progress(
     task_id: str,
     mind_service: MindService = Depends(get_mind_service),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume())
 ):
     """
     查询思维导图生成进度
@@ -242,6 +244,7 @@ async def complete_mindmap_generation(
     paper_id: str,
     mind_service: MindService = Depends(get_mind_service),
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """
@@ -418,6 +421,7 @@ async def complete_mindmap_generation(
 async def get_mindmap_nodes(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取论文的思维导图节点"""
@@ -444,6 +448,7 @@ async def get_mindmap_nodes(
 async def get_mindmap_summaries(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取论文的思维导图总结节点"""
@@ -454,6 +459,7 @@ async def get_mindmap_summaries(
 async def get_mindmap_arrows(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取论文的思维导图箭头"""

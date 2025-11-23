@@ -10,7 +10,7 @@ from schemas import (
     TaskConfig, TaskStatusResponse, TaskFeedbackRequest,
     IdeaGenerationTaskCreate, IdeaGenerationTaskResponse
 )
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from config import settings
 from dependencies import get_idea_service, get_search_service
 from services.idea_service import IdeaService
@@ -28,6 +28,7 @@ async def generate_ai_ideas(
     request: AIIdeaRequest,
     idea_service: IdeaService = Depends(get_idea_service),
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
     db: Session = Depends(get_db)
 ):
     """提交研究想法生成任务到Idea API（基于单篇论文）"""
@@ -123,6 +124,7 @@ async def get_task_status(
     task_id: str,
     idea_service: IdeaService = Depends(get_idea_service),
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """查询任务状态"""
@@ -199,6 +201,7 @@ async def submit_task_feedback(
     request: TaskFeedbackRequest,
     idea_service: IdeaService = Depends(get_idea_service),
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """提交用户反馈"""
@@ -277,6 +280,7 @@ async def check_novelty(
     request: NoveltyCheckRequest,
     search_service: SearchService = Depends(get_search_service),
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=1)),
     db: Session = Depends(get_db)
 ):
     """检查研究想法的新颖性（使用Search Agent多源搜索）"""
@@ -335,6 +339,7 @@ async def check_novelty(
 async def create_idea_card(
     idea_data: IdeaCardCreate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """创建想法卡片"""
@@ -352,6 +357,7 @@ async def create_idea_card(
 async def get_workspace_ideas(
     workspace_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取工作空间的所有想法卡片"""
@@ -366,6 +372,7 @@ async def get_workspace_ideas(
 async def delete_idea_card(
     idea_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """删除想法卡片"""

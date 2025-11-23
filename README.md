@@ -83,7 +83,7 @@ cp .env.example .env
 # 编辑 .env 文件，配置以下内容：
 # - DATABASE_URL: MySQL 数据库连接字符串
 # - SECRET_KEY: JWT 密钥
-# - LLM_API_KEY: 通义千问 API 密钥
+# - OPENAI_API_KEY: 通义千问 API 密钥
 # - MINERU_API_TOKEN: MinerU API Token
 # - DEV_USER_ID: 开发环境默认用户 ID
 
@@ -229,9 +229,9 @@ ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 
 # LLM API 配置
-LLM_API_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-LLM_API_KEY=your-llm-api-key
-LLM_MODEL=qwen-plus
+OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+OPENAI_API_KEY=your-llm-api-key
+OPENAI_MODEL=qwen-plus
 
 # Semantic Scholar API
 SEMANTIC_SCHOLAR_API_KEY=your-semantic-scholar-api-key
@@ -311,6 +311,52 @@ DEV_USER_ID=0000000
 2. 确认账户余额充足
 3. 检查网络连接
 4. 查看后端日志获取详细错误信息
+
+### Q: 部署到云服务器后出现跨域或连接错误
+
+**A:** 前端仍在尝试连接 localhost，需要配置正确的后端地址：
+
+**方法一：使用环境变量（推荐）**
+```bash
+# 在项目根目录创建 .env 文件
+echo "VITE_API_BASE_URL=http://your-server-ip:8006" > .env
+
+# 或者修改为域名
+echo "VITE_API_BASE_URL=https://api.yourdomain.com" > .env
+
+# 重新构建前端
+pnpm build
+```
+
+**方法二：构建时指定环境变量**
+```bash
+# Linux/Mac
+VITE_API_BASE_URL=http://your-server-ip:8006 pnpm build
+
+# Windows PowerShell
+$env:VITE_API_BASE_URL="http://your-server-ip:8006"; pnpm build
+
+# Windows CMD
+set VITE_API_BASE_URL=http://your-server-ip:8006 && pnpm build
+```
+
+**方法三：使用生产环境配置文件**
+```bash
+# 创建 .env.production 文件
+cp .env.example .env.production
+
+# 编辑 .env.production，修改为你的服务器地址
+# VITE_API_BASE_URL=http://your-server-ip:8006
+
+# 构建时会自动使用 .env.production
+pnpm build
+```
+
+**注意事项：**
+1. 确保后端服务器的防火墙已开放 8006 端口
+2. 如果使用 HTTPS，需要配置 SSL 证书
+3. 确保后端 CORS 配置允许前端域名
+4. 部署后需要重新构建前端 (`pnpm build`)
 
 ## 📚 相关文档
 

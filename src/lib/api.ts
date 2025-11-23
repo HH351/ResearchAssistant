@@ -4,7 +4,9 @@
  */
 
 // API基础配置
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8006';
+// 生产环境：使用部署路径前缀
+// 开发环境：使用空字符串（相对于当前域名）
+export const API_BASE_URL = '';
 
 const ABSOLUTE_URL_PATTERN = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
 
@@ -183,6 +185,7 @@ export interface Paper {
   publication_year?: number;
   venue?: string;
   citation_count?: number;
+  importance_score?: number | null;
   pdf_url?: string;
   pdf_storage_url?: string;
   effective_pdf_url?: string | null;
@@ -194,18 +197,44 @@ export interface Paper {
 export interface MindmapNode {
   id: string;
   paper_id: string;
-  node_id?: string;
+  node_id: string | null;
   level: number;
-  node_type?: string;
+  node_type: string;
   title: string;
-  content?: string;
-  tags?: string[];
-  emoji?: string;
-  parent_id?: string;
-  position_x?: number;
-  position_y?: number;
+  summary?: string | null;
+  content?: string | null;
+  tags?: string[] | null;
+  emoji?: string | null;
+  parent_id?: string | null;
+  parent_node_id?: string | null;
+  position_x?: number | null;
+  position_y?: number | null;
+  color_code?: string | null;
   bounding_box?: any;
-  page_number?: number;
+  page_number?: number | null;
+  order_index?: number | null;
+  created_at: string;
+}
+
+export interface MindmapSummary {
+  id: string;
+  paper_id: string;
+  summary_id: string;
+  summary_text: string;
+  child_node_ids: string[];
+  created_at: string;
+}
+
+export interface MindmapArrow {
+  id: string;
+  paper_id: string;
+  arrow_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  label: string | null;
+  delta1?: { x: number; y: number } | null;
+  delta2?: { x: number; y: number } | null;
+  bidirectional?: boolean | null;
   created_at: string;
 }
 

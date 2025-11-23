@@ -7,7 +7,7 @@ import logging
 import asyncio
 import httpx
 from typing import List, Dict, Any
-from backend.schemas import PaperSearchResult, TaskStatus
+from schemas import PaperSearchResult, TaskStatus
 
 logger = logging.getLogger(__name__)
 

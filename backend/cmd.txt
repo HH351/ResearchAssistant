@@ -1,0 +1,1 @@
+bash /opt/easy_research/starter.sh

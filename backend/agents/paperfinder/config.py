@@ -6,9 +6,18 @@ from dotenv import load_dotenv
 # 加载 .env 文件
 load_dotenv()
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "deepseek-chat")
+# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "sk-GpJyvB0A8-5DCZQhtazAAQ")
+# OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+# OPENAI_MODEL = os.getenv("OPENAI_MODEL", "qwen-plus")
+
+OPENAI_API_KEY = os.getenv("LLM_API_KEY")
+OPENAI_BASE_URL = os.getenv("LLM_API_BASE_URL")
+OPENAI_MODEL = os.getenv("LLM_MODEL")
+
+print(OPENAI_API_KEY)
+print(OPENAI_BASE_URL)
+print(OPENAI_MODEL)
+
 
 S2_API_KEY = os.getenv("S2_API_KEY") or os.getenv("SEMANTIC_SCHOLAR_API_KEY") or ""
 S2_RPS = float(os.getenv("S2_RPS", "0.5"))  # 无 key 默认更保守

@@ -45,7 +45,7 @@ The endpoint streams four types of events:
        "timestamp": "2025-11-15T10:30:15.123456",
        "original_length": 45,
        "summary_length": 287,
-       "llm_model": "gemini-2.5-flash",
+       "OPENAI_MODEL": "gemini-2.5-flash",
        "tokens_used": null
      }
    }

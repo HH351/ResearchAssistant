@@ -5,7 +5,7 @@ sys.path.append('..')
 from database import get_db
 from models import User, Workspace
 from schemas import WorkspaceCreate, WorkspaceResponse
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from typing import List
 
 router = APIRouter(prefix="/workspaces", tags=["工作空间"])
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/workspaces", tags=["工作空间"])
 async def create_workspace(
     workspace_data: WorkspaceCreate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """创建工作空间"""
@@ -29,6 +30,7 @@ async def create_workspace(
 @router.get("/", response_model=List[WorkspaceResponse])
 async def list_workspaces(
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """列出用户的所有工作空间"""
@@ -41,6 +43,7 @@ async def list_workspaces(
 async def get_workspace(
     workspace_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取工作空间详情"""
@@ -62,6 +65,7 @@ async def update_workspace(
     workspace_id: str,
     workspace_data: WorkspaceCreate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """更新工作空间"""
@@ -87,6 +91,7 @@ async def update_workspace(
 async def delete_workspace(
     workspace_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """删除工作空间"""

@@ -1,4 +1,4 @@
-import { MindmapNode } from '../types';
+import type { MindmapNode } from './api';
 
 const LEVEL_SPACING = 380;
 const SIBLING_GAP = 1;

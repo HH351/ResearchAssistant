@@ -36,7 +36,7 @@ class PaperSearch(BaseModel):
 class PaperCreate(BaseModel):
     workspace_id: str
     title: str
-    authors: Optional[List[dict]] = None
+    authors: Optional[List] = None
     abstract: Optional[str] = None
     publication_year: Optional[int] = None
     venue: Optional[str] = None

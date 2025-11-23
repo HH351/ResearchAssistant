@@ -2,6 +2,7 @@ import os
 import re
 import uuid
 import base64
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import List
@@ -14,18 +15,33 @@ sys.path.append('..')
 from database import get_db
 from models import User, Paper, Workspace
 from schemas import PaperSearch, PaperCreate, PaperResponse, PaperUploadResponse
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from config import settings
 from dependencies import get_search_service
 from services.search_service import SearchService
 
+# 配置日志
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
+
 def format_paper_response(paper: Paper) -> dict:
     """格式化论文响应，添加有效的PDF URL"""
+    # 格式化作者字段：确保返回字典列表
+    authors = paper.authors
+    if authors is not None:
+        if isinstance(authors, list) and len(authors) > 0:
+            # 如果是字符串列表，转换为字典列表
+            if isinstance(authors[0], str):
+                authors = [{"name": author} for author in authors]
+            # 如果已经是字典列表，保持不变
+        else:
+            authors = []
+    
     paper_dict = {
         "id": paper.id,
         "workspace_id": paper.workspace_id,
         "title": paper.title,
-        "authors": paper.authors,
+        "authors": authors,
         "abstract": paper.abstract,
         "publication_year": paper.publication_year,
         "venue": paper.venue,
@@ -53,6 +69,7 @@ async def search_papers(
     search_data: PaperSearch,
     search_service: SearchService = Depends(get_search_service),
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """搜索论文（调用Search Agent服务，聚合多源数据）"""
@@ -110,19 +127,82 @@ async def search_papers(
 async def create_paper(
     paper_data: PaperCreate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """创建论文记录"""
-    new_paper = Paper(**paper_data.dict())
-    db.add(new_paper)
-    db.commit()
-    db.refresh(new_paper)
-    return new_paper
+    try:
+        # 记录接收到的数据
+        logger.info(f"收到创建论文请求，用户ID: {current_user.id}")
+        logger.info(f"请求数据类型: {type(paper_data)}")
+        logger.info(f"请求数据内容: {paper_data}")
+        
+        # 转换为字典并记录
+        paper_dict = paper_data.model_dump()
+        logger.info(f"转换后的字典: {paper_dict}")
+        
+        # 验证必填字段
+        if not paper_dict.get('workspace_id'):
+            logger.error("缺少 workspace_id 字段")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="缺少必填字段: workspace_id"
+            )
+        
+        if not paper_dict.get('title'):
+            logger.error("缺少 title 字段")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="缺少必填字段: title"
+            )
+        
+        # 验证工作空间是否存在且属于当前用户
+        workspace = db.query(Workspace).filter(
+            Workspace.id == paper_dict['workspace_id'],
+            Workspace.user_id == current_user.id
+        ).first()
+        
+        if not workspace:
+            logger.error(f"工作空间不存在或无权访问: {paper_dict['workspace_id']}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="工作空间不存在或无权访问"
+            )
+        
+        logger.info(f"验证通过，开始创建论文记录")
+        
+        # 标准化作者字段格式：确保存储为字典列表
+        if paper_dict.get('authors') is not None:
+            authors = paper_dict['authors']
+            if isinstance(authors, list) and len(authors) > 0:
+                # 如果是字符串列表，转换为字典列表
+                if isinstance(authors[0], str):
+                    paper_dict['authors'] = [{"name": author} for author in authors]
+        
+        # 创建论文记录
+        new_paper = Paper(**paper_dict)
+        db.add(new_paper)
+        db.commit()
+        db.refresh(new_paper)
+        
+        logger.info(f"论文创建成功，ID: {new_paper.id}")
+        return format_paper_response(new_paper)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"创建论文失败: {str(e)}", exc_info=True)
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"创建论文失败: {str(e)}"
+        )
 
 @router.get("/{paper_id}", response_model=PaperResponse)
 async def get_paper(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取论文详情"""
@@ -150,6 +230,7 @@ async def get_paper(
 async def get_workspace_papers(
     workspace_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取工作空间的所有论文"""
@@ -172,6 +253,7 @@ async def get_workspace_papers(
 async def delete_paper(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """删除论文"""
@@ -217,6 +299,7 @@ async def upload_papers(
     workspace_id: str = Form(...),
     files: List[UploadFile] = File(...),
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """上传论文PDF文件"""
@@ -313,6 +396,7 @@ async def upload_papers(
 async def get_pdf(
     paper_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取论文PDF文件（返回base64编码的JSON以绕过IDM拦截）"""

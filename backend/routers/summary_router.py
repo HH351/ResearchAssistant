@@ -9,7 +9,7 @@ import sys
 sys.path.append('..')
 from database import get_db
 from models import User, MindmapNode
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from config import settings
 from pydantic import BaseModel
 
@@ -116,6 +116,7 @@ async def stream_from_summary_service(
 async def generate_summary(
     request: SummaryRequest,
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
     db: Session = Depends(get_db)
 ):
     """Generate stylized summary by proxying to external summary service"""

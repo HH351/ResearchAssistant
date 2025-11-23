@@ -6,7 +6,7 @@ sys.path.append('..')
 from database import get_db
 from models import User, Session as SessionModel
 from schemas import SessionCreate, SessionUpdate, SessionResponse
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from typing import List
 
 router = APIRouter(prefix="/sessions", tags=["会话管理"])
@@ -15,6 +15,7 @@ router = APIRouter(prefix="/sessions", tags=["会话管理"])
 async def create_session(
     session_data: SessionCreate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: DBSession = Depends(get_db)
 ):
     """创建会话"""
@@ -41,6 +42,7 @@ async def list_sessions(
     paper_id: str,
     conversation_type: str = None,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: DBSession = Depends(get_db)
 ):
     """列出会话"""
@@ -60,6 +62,7 @@ async def update_session(
     session_id: str,
     session_data: SessionUpdate,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: DBSession = Depends(get_db)
 ):
     """更新会话（重命名）"""
@@ -84,6 +87,7 @@ async def update_session(
 async def delete_session(
     session_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: DBSession = Depends(get_db)
 ):
     """删除会话"""

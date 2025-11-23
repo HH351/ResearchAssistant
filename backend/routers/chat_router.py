@@ -9,7 +9,7 @@ sys.path.append('..')
 from database import get_db
 from models import User, Paper, Conversation, Session as SessionModel
 from schemas import ChatRequest, ConversationResponse
-from auth import get_current_user
+from auth import get_current_user, auth_integral_consume
 from config import settings
 from typing import AsyncGenerator
 
@@ -60,6 +60,7 @@ async def stream_llm_response(
 async def chat_with_paper(
     request: ChatRequest,
     current_user: User = Depends(get_current_user),
+    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
     db: Session = Depends(get_db)
 ):
     """与论文对话（流式响应）"""
@@ -175,6 +176,7 @@ async def chat_with_paper(
 async def get_chat_history(
     session_id: str,
     current_user: User = Depends(get_current_user),
+    # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
     """获取对话历史"""

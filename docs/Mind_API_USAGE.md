@@ -21,7 +21,7 @@ cp .env.example .env
 Edit `.env` and add your API keys:
 ```ini
 MINERU_TOKEN=your-mineru-api-token
-LLM_API_KEY=your-llm-api-key
+OPENAI_API_KEY=your-llm-api-key
 ```
 
 ### 3. Start the API Service

@@ -155,7 +155,7 @@ Research Assistant is an AI-powered academic research platform designed to help 
 
 ### AI/ML Services
 - **阿里云通义千问 (Qwen)**: Primary LLM for chat and generation
-  - Endpoint: Configured in `backend/.env` as `LLM_API_URL` and `LLM_API_KEY`
+  - Endpoint: Configured in `backend/.env` as `LLM_API_URL` and `OPENAI_API_KEY`
   - Usage: AI chat responses, mindmap generation
   - Constraints: Requires account with sufficient credits
 
