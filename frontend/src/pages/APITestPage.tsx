@@ -19,7 +19,7 @@ export default function APITestPage() {
   const testHealthCheck = async () => {
     try {
       addResult('测试健康检查...');
-      const response = await fetch('http://localhost:8000/health');
+      const response = await fetch('/health');
       const data = await response.json();
       addResult(`✅ 健康检查成功: ${JSON.stringify(data)}`);
     } catch (error) {

@@ -54,16 +54,16 @@ app.add_middleware(
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/assets", StaticFiles(directory=os.path.join(static_dir, "assets")), name="assets")
 
-# 注册路由
-app.include_router(auth_router.router)
-app.include_router(papers_router.router)
-app.include_router(mindmap_router.router)
-app.include_router(chat_router.router)
-app.include_router(session_router.router)
-app.include_router(idea_router.router)
-app.include_router(workspace_router.router)
-app.include_router(summary_router.router)
-app.include_router(search_router.router)
+# 注册路由 - 所有API路由使用 /api 前缀，避免与前端SPA路由冲突
+app.include_router(auth_router.router, prefix="/api")
+app.include_router(papers_router.router, prefix="/api")
+app.include_router(mindmap_router.router, prefix="/api")
+app.include_router(chat_router.router, prefix="/api")
+app.include_router(session_router.router, prefix="/api")
+app.include_router(idea_router.router, prefix="/api")
+app.include_router(workspace_router.router, prefix="/api")
+app.include_router(summary_router.router)  # 已有 /api/v1 前缀
+app.include_router(search_router.router)   # 已有 /api/v1 前缀
 
 
 @app.get("/")
@@ -83,6 +83,17 @@ async def root():
 async def health_check():
     """健康检查"""
     return {"status": "healthy"}
+
+
+@app.get("/{path:path}")
+async def spa_catch_all(path: str):
+    """SPA catch-all路由 - 返回index.html支持前端路由刷新"""
+    static_dir = os.path.join(os.path.dirname(__file__), "static")
+    index_path = os.path.join(static_dir, "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
+    return {"error": "Frontend not found", "path": path}
+
 
 if __name__ == "__main__":
     import uvicorn

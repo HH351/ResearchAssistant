@@ -4,9 +4,8 @@
  */
 
 // API基础配置
-// 生产环境：使用部署路径前缀
-// 开发环境：使用空字符串（相对于当前域名）
-export const API_BASE_URL = '';
+// 所有API请求使用 /api 前缀，避免与前端SPA路由冲突
+export const API_BASE_URL = '/api';
 
 const ABSOLUTE_URL_PATTERN = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
 
