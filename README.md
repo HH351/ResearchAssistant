@@ -26,7 +26,7 @@ cp .env.example .env
 ### 3. 启动服务
 
 ```bash
-sudo ./starter.sh
+./starter.sh
 ```
 
 启动顺序：
