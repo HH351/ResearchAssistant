@@ -342,11 +342,19 @@ def _sort_param(intent: SearchIntent) -> Dict[str, Any]:
 # =========================================================
 def _item_to_paper(item: Dict[str, Any]) -> PaperMetadata:
     authors = [a.get("name", "") for a in item.get("authors", []) if a.get("name")]
-    
+
     # Extract PDF URL from openAccessPdf field
     pdf_info = item.get("openAccessPdf") or {}
     pdf_url = pdf_info.get("url") if isinstance(pdf_info, dict) else None
     open_pdf = bool(pdf_info)
+
+    # Fallback: generate arxiv PDF URL from externalIds.ArXiv if openAccessPdf is missing
+    external_ids = item.get("externalIds") or {}
+    if not pdf_url and external_ids.get("ArXiv"):
+        arxiv_id = external_ids["ArXiv"]
+        pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+        open_pdf = True  # arxiv papers are always open access
+
     pub_types = item.get("publicationTypes") or []
     if isinstance(pub_types, str):
         pub_types = [pub_types]
@@ -359,7 +367,7 @@ def _item_to_paper(item: Dict[str, Any]) -> PaperMetadata:
         authors=authors,
         abstract=item.get("abstract"),
         year=item.get("year"),
-        doi=(item.get("externalIds") or {}).get("DOI"),
+        doi=external_ids.get("DOI"),
         journal=item.get("venue"),
         url=item.get("url"),
         pdf_url=pdf_url,

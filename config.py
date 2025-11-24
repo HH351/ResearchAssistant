@@ -52,6 +52,17 @@ class Settings(BaseSettings):
     # 开发环境默认用户ID
     DEV_USER_ID: str = "0000000"
 
+    # 付费功能开关 (控制是否启用积分消费)
+    ENABLE_PAID_FEATURES: bool = False
+
+    # 各功能的光子费用配置
+    PHOTON_COST_SEARCH: int = 1
+    PHOTON_COST_MINDMAP: int = 5
+    PHOTON_COST_CHAT: int = 5
+    PHOTON_COST_IDEA_GENERATE: int = 5
+    PHOTON_COST_IDEA_FEEDBACK: int = 1
+    PHOTON_COST_SUMMARY: int = 5
+
     class Config:
         env_file = ".env"
         case_sensitive = True

@@ -122,26 +122,31 @@ async def get_current_user(
 def auth_integral_consume(event_value: int = 0):
     """
     积分消费鉴权依赖工厂函数
-    
+
     Args:
         event_value: 事件值，默认为 0
-    
+
     Returns:
         一个依赖函数，用于 FastAPI 的 Depends()
     """
     async def dependency(request: Request) -> dict:
         """
         积分消费鉴权函数
-        
+
         Args:
             request: FastAPI Request 对象
-        
+
         Returns:
             dict: 返回 API 响应的 JSON 数据
-        
+
         Raises:
             HTTPException: 当鉴权失败时抛出 401 异常
         """
+        # 如果付费功能未启用，跳过积分消费
+        if not settings.ENABLE_PAID_FEATURES:
+            logger.info(f"付费功能已禁用，跳过积分消费 - 请求路径: {request.url.path}")
+            return {"code": 0, "message": "付费功能已禁用", "skipped": True}
+
         # 从 cookies 中获取认证信息
         access_key = request.cookies.get("appAccessKey")
         client_name = request.cookies.get("clientName")

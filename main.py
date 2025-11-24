@@ -16,7 +16,8 @@ from routers import (
     idea_router,
     workspace_router,
     summary_router,
-    search_router
+    search_router,
+    config_router
 )
 
 # 创建数据库表
@@ -64,6 +65,7 @@ app.include_router(idea_router.router, prefix="/api")
 app.include_router(workspace_router.router, prefix="/api")
 app.include_router(summary_router.router)  # 已有 /api/v1 前缀
 app.include_router(search_router.router)   # 已有 /api/v1 前缀
+app.include_router(config_router.router, prefix="/api")  # 付费配置接口
 
 
 @app.get("/")

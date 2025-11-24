@@ -38,6 +38,8 @@ import { toast } from 'sonner';
 import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, API_BASE_URL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { MindmapNode, MindmapSummary, MindmapArrow } from '../lib/api';
+import { PhotonBadge } from '../components/PhotonBadge';
+import { usePaymentConfig } from '../hooks/usePaymentConfig';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
@@ -221,6 +223,7 @@ export default function PaperReadingPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { getCost } = usePaymentConfig();
 
   // Paper state
   const [paper, setPaper] = useState<any>(null);
@@ -1979,6 +1982,7 @@ export default function PaperReadingPage() {
                   disabled={chatLoading || summaryLoading}
                   loading={summaryLoading}
                   activeStyle={summaryActiveStyle}
+                  photonCost={getCost('summary')}
                 />
               )}
 
@@ -2001,13 +2005,16 @@ export default function PaperReadingPage() {
                   <button
                     type="submit"
                     disabled={chatLoading || !question.trim()}
-                    className={`w-24 flex items-center justify-center px-4 py-2 text-white rounded-md text-small font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 px-4 py-2 text-white rounded-md text-small font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
                       chatMode === 'qa'
                         ? 'bg-primary-500 hover:bg-primary-600'
                         : 'bg-purple-500 hover:bg-purple-600'
                     }`}
                   >
                     {chatLoading ? 'Thinking...' : (chatMode === 'qa' ? 'Send' : 'Generate')}
+                    {getCost(chatMode === 'qa' ? 'chat' : 'idea_generate') && (
+                      <PhotonBadge cost={getCost(chatMode === 'qa' ? 'chat' : 'idea_generate')!} />
+                    )}
                   </button>
                 </form>
               </div>

@@ -189,6 +189,8 @@ export interface Paper {
   pdf_storage_url?: string;
   effective_pdf_url?: string | null;
   semantic_scholar_id?: string;
+  has_pdf?: boolean;
+  pdf_source_type?: 'local' | 'remote' | null;
   created_at: string;
   updated_at: string;
 }

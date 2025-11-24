@@ -148,14 +148,14 @@ async def parse_pdf_to_mindmap(
                 detail="论文不存在"
             )
 
-        # Use pdf_file_path (absolute file path) for Mind API
-        # pdf_file_path stores the full absolute path like /home/user/project/uploads/file.pdf
-        pdf_source = paper.pdf_file_path
+        # Use pdf_file_path (local file) or pdf_url (remote URL) for Mind API
+        # Priority: pdf_file_path > pdf_url
+        pdf_source = paper.pdf_file_path or paper.pdf_url
 
         if not pdf_source:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="PDF file path not available. Please ensure pdf_file_path is set in the database."
+                detail="无可用的PDF来源。该论文既没有本地文件也没有远程URL。"
             )
 
         # Determine PDF source type and use appropriate Mind API method

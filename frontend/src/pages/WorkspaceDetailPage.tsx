@@ -1,16 +1,19 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Search, ArrowLeft, Loader2, Eye, AlertCircle, Upload } from 'lucide-react';
+import { Search, ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
 import SearchProgressIndicator from '../components/SearchProgressIndicator';
 import EnhancedSearchResultCard from '../components/EnhancedSearchResultCard';
+import { PhotonBadge } from '../components/PhotonBadge';
+import { usePaymentConfig } from '../hooks/usePaymentConfig';
 
 export default function WorkspaceDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { getCost } = usePaymentConfig();
   
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -331,7 +334,12 @@ export default function WorkspaceDetailPage() {
           </>
         );
       default:
-        return <span>生成思维导图</span>;
+        return (
+          <>
+            <span>生成思维导图</span>
+            {getCost('mindmap') && <PhotonBadge cost={getCost('mindmap')!} />}
+          </>
+        );
     }
   };
 
@@ -353,7 +361,13 @@ export default function WorkspaceDetailPage() {
 
   const handlePaperClick = (paperId: string) => {
     const state = paperStates[paperId];
-    
+    const paper = papers.find(p => p.id === paperId);
+
+    // 如果没有PDF，不执行任何操作
+    if (paper && !paper.has_pdf) {
+      return;
+    }
+
     if (state === 'ready') {
       viewPaper(paperId);
     } else if (state === 'parsing') {
@@ -361,6 +375,41 @@ export default function WorkspaceDetailPage() {
     } else {
       generateMindmap(paperId);
     }
+  };
+
+  // PDF 来源徽章组件 - 显示在卡片右下角
+  const PdfSourceBadge = ({ paper }: { paper: Paper }) => {
+    if (!paper.has_pdf) {
+      return (
+        <div
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-500 border border-neutral-200"
+          title="无PDF来源"
+        >
+          <FileX className="w-3.5 h-3.5" />
+          <span className="text-xs font-medium">无 PDF</span>
+        </div>
+      );
+    }
+    if (paper.pdf_source_type === 'local') {
+      return (
+        <div
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+          title="本地PDF文件"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span className="text-xs font-medium">本地文件</span>
+        </div>
+      );
+    }
+    return (
+      <div
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200"
+        title="远程PDF链接"
+      >
+        <Link2 className="w-3.5 h-3.5" />
+        <span className="text-xs font-medium">在线 PDF</span>
+      </div>
+    );
   };
 
   return (
@@ -411,9 +460,10 @@ export default function WorkspaceDetailPage() {
                 <button
                   type="submit"
                   disabled={searching}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50 flex items-center gap-2"
                 >
                   {searching ? '搜索中...' : '搜索'}
+                  {getCost('search') && <PhotonBadge cost={getCost('search')!} />}
                 </button>
               </div>
             </form>
@@ -450,15 +500,18 @@ export default function WorkspaceDetailPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {papers.map((paper) => {
                 const state = paperStates[paper.id];
-                
+                const hasPdf = paper.has_pdf !== false; // 默认兼容旧数据
+
                 return (
                   <div
                     key={paper.id}
-                    className={`bg-white rounded-lg shadow-sm border border-neutral-200 p-6 transition-all ${
+                    className={`bg-white rounded-lg shadow-sm border border-neutral-200 p-6 transition-all flex flex-col ${
+                      !hasPdf ? 'cursor-not-allowed opacity-60' :
                       state === 'parsing' ? 'cursor-wait opacity-75' : 'cursor-pointer hover:shadow-md'
                     }`}
                     onClick={() => handlePaperClick(paper.id)}
                   >
+                    {/* 标题区域 */}
                     <div className="flex items-start justify-between mb-3">
                       <h3 className="text-body-l font-semibold text-neutral-900 flex-1 line-clamp-2">
                         {paper.title}
@@ -469,12 +522,27 @@ export default function WorkspaceDetailPage() {
                         </div>
                       )}
                     </div>
-                    <p className="text-small text-neutral-700 line-clamp-2 mb-4">
+
+                    {/* 摘要 */}
+                    <p className="text-small text-neutral-700 line-clamp-2 mb-4 flex-1">
                       {paper.abstract || '无摘要'}
                     </p>
-                    <div className={getButtonClassName(paper.id)}>
-                      {getButtonContent(paper.id)}
+
+                    {/* 底部区域：操作按钮 + PDF状态徽章 */}
+                    <div className="flex items-center justify-between pt-2 border-t border-neutral-100">
+                      {hasPdf ? (
+                        <div className={getButtonClassName(paper.id)}>
+                          {getButtonContent(paper.id)}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 text-caption text-neutral-400">
+                          <AlertCircle className="w-4 h-4" />
+                          <span>无法生成思维导图</span>
+                        </div>
+                      )}
+                      <PdfSourceBadge paper={paper} />
                     </div>
+
                     {state === 'parsing' && (
                       <p className="text-xs text-neutral-500 mt-2">
                         解析需要2-5分钟，您可以继续浏览其他内容

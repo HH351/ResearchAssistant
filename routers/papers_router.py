@@ -5,8 +5,10 @@ import base64
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import List
+from typing import List, Optional
+from urllib.parse import urlparse, unquote
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status, Request
 from fastapi.responses import FileResponse, JSONResponse
 from config import settings
@@ -25,6 +27,121 @@ from services.search_service import SearchService
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
+# 可信的 PDF 来源域名（这些域名的 PDF 链接通常是有效的）
+TRUSTED_PDF_DOMAINS = [
+    # 预印本平台
+    'arxiv.org',
+    'export.arxiv.org',
+    'biorxiv.org',
+    'medrxiv.org',
+    # 学术搜索引擎
+    'semanticscholar.org',
+    # NLP 会议
+    'aclanthology.org',
+    # ML/AI 会议
+    'openreview.net',
+    'proceedings.neurips.cc',
+    'proceedings.mlr.press',  # ICML, AISTATS
+    'jmlr.org',
+    'aaai.org',
+    'ijcai.org',
+    # CV 会议 (CVF - CVPR, ICCV, WACV)
+    'openaccess.thecvf.com',
+    'thecvf.com',
+    # ECCV
+    'ecva.net',
+    # 出版商
+    'dl.acm.org',
+    'ieeexplore.ieee.org',
+    'ieee.org',
+    'springer.com',
+    'link.springer.com',
+    'nature.com',
+    'science.org',
+    'sciencedirect.com',
+    'elsevier.com',
+    'pnas.org',
+    'wiley.com',
+    'onlinelibrary.wiley.com',
+    'tandfonline.com',
+    'mdpi.com',
+]
+
+
+async def validate_pdf_url(url: str) -> Optional[str]:
+    """
+    验证 PDF URL 是否有效。
+
+    Args:
+        url: 要验证的 PDF URL
+
+    Returns:
+        有效的 URL 或 None（如果无效）
+    """
+    if not url:
+        return None
+
+    try:
+        parsed = urlparse(url)
+
+        # 检查是否是 HTTP/HTTPS 协议
+        if parsed.scheme not in ('http', 'https'):
+            logger.warning(f"PDF URL 协议无效: {url}")
+            return None
+
+        domain = parsed.netloc.lower()
+
+        # 检查是否来自可信域名
+        is_trusted = any(trusted in domain for trusted in TRUSTED_PDF_DOMAINS)
+
+        if is_trusted:
+            logger.info(f"PDF URL 来自可信域名: {domain}")
+            return url
+
+        # 对于非可信域名，进行 HEAD 请求验证
+        logger.info(f"验证非可信域名 PDF URL: {url}")
+
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            try:
+                response = await client.head(url)
+
+                # 检查状态码
+                if response.status_code != 200:
+                    logger.warning(f"PDF URL 返回非 200 状态: {response.status_code} - {url}")
+                    return None
+
+                # 检查 Content-Type
+                content_type = response.headers.get('content-type', '').lower()
+
+                if 'application/pdf' in content_type:
+                    logger.info(f"PDF URL 验证通过 (Content-Type: {content_type}): {url}")
+                    return url
+
+                # 某些服务器不返回正确的 Content-Type，检查 URL 是否以 .pdf 结尾
+                decoded_path = unquote(parsed.path).lower()
+                if decoded_path.endswith('.pdf') and response.status_code == 200:
+                    # URL 以 .pdf 结尾且可访问，但 Content-Type 不是 PDF
+                    # 可能是 HTML 错误页面，进行额外检查
+                    content_length = response.headers.get('content-length')
+                    if content_length and int(content_length) < 1000:
+                        # 太小了，可能是错误页面
+                        logger.warning(f"PDF URL 文件太小，可能是错误页面: {url}")
+                        return None
+
+                    logger.info(f"PDF URL 验证通过 (基于扩展名): {url}")
+                    return url
+
+                logger.warning(f"PDF URL Content-Type 不是 PDF: {content_type} - {url}")
+                return None
+
+            except httpx.RequestError as e:
+                logger.warning(f"PDF URL 请求失败: {e} - {url}")
+                return None
+
+    except Exception as e:
+        logger.error(f"验证 PDF URL 时发生错误: {e} - {url}")
+        return None
+
 def format_paper_response(paper: Paper) -> dict:
     """格式化论文响应，添加有效的PDF URL"""
     # 格式化作者字段：确保返回字典列表
@@ -38,6 +155,15 @@ def format_paper_response(paper: Paper) -> dict:
         else:
             authors = []
     
+    # 确定 PDF 可用性和来源类型
+    has_pdf = bool(paper.pdf_file_path or paper.pdf_url)
+    if paper.pdf_file_path:
+        pdf_source_type = "local"
+    elif paper.pdf_url:
+        pdf_source_type = "remote"
+    else:
+        pdf_source_type = None
+
     paper_dict = {
         "id": paper.id,
         "workspace_id": paper.workspace_id,
@@ -52,7 +178,9 @@ def format_paper_response(paper: Paper) -> dict:
         "semantic_scholar_id": paper.semantic_scholar_id,
         "created_at": paper.created_at,
         "updated_at": paper.updated_at,
-        "effective_pdf_url": None
+        "effective_pdf_url": None,
+        "has_pdf": has_pdf,
+        "pdf_source_type": pdf_source_type
     }
 
     # 设置有效的PDF URL
@@ -171,7 +299,19 @@ async def create_paper(
             )
         
         logger.info(f"验证通过，开始创建论文记录")
-        
+
+        # 验证 PDF URL 是否有效
+        if paper_dict.get('pdf_url'):
+            original_url = paper_dict['pdf_url']
+            validated_url = await validate_pdf_url(original_url)
+            if validated_url:
+                paper_dict['pdf_url'] = validated_url
+                logger.info(f"PDF URL 验证通过: {validated_url}")
+            else:
+                # PDF URL 无效，清空该字段
+                paper_dict['pdf_url'] = None
+                logger.warning(f"PDF URL 无效，已清空: {original_url}")
+
         # 标准化作者字段格式：确保存储为字典列表
         if paper_dict.get('authors') is not None:
             authors = paper_dict['authors']
@@ -179,7 +319,7 @@ async def create_paper(
                 # 如果是字符串列表，转换为字典列表
                 if isinstance(authors[0], str):
                     paper_dict['authors'] = [{"name": author} for author in authors]
-        
+
         # 创建论文记录
         new_paper = Paper(**paper_dict)
         db.add(new_paper)

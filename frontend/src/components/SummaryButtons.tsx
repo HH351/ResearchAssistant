@@ -1,14 +1,16 @@
 import { Sparkles, GraduationCap, BookOpen } from 'lucide-react';
+import { PhotonBadge } from './PhotonBadge';
 
 interface SummaryButtonsProps {
   onSummarize: (style: 'blog' | 'beginner' | 'professional') => void;
   disabled: boolean;
   loading: boolean;
   activeStyle?: 'blog' | 'beginner' | 'professional' | null;
+  photonCost?: number | null;
 }
 
-export function SummaryButtons({ onSummarize, disabled, loading, activeStyle }: SummaryButtonsProps) {
-  const buttonBaseClass = "flex items-center space-x-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed";
+export function SummaryButtons({ onSummarize, disabled, loading, activeStyle, photonCost }: SummaryButtonsProps) {
+  const buttonBaseClass = "flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed";
 
   const buttons = [
     {
@@ -55,6 +57,7 @@ export function SummaryButtons({ onSummarize, disabled, loading, activeStyle }: 
           >
             <Icon className={`w-4 h-4 ${loading && isActive ? 'animate-spin' : ''}`} />
             <span>{label}</span>
+            {photonCost && <PhotonBadge cost={photonCost} />}
           </button>
         );
       })}
