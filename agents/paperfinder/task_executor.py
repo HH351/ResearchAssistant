@@ -108,18 +108,22 @@ async def execute_search_task(task_id: str, user_query: str) -> None:
 
         try:
             papers_sorted = rank_papers(papers, mode=intent.sort_by)
-            papers_ranked = papers_sorted[:intent.max_results]
+            # 过采样：取 2×max_results 供 LLM 过滤，确保过滤后仍有足够数量
+            oversample_count = intent.max_results * 2
+            papers_ranked = papers_sorted[:oversample_count]
         except Exception as e:
             logger.exception(f"Task {task_id}: Ranking failed")
             await task_store.fail_task(task_id, f"Ranking failed: {str(e)}")
             return
-        
+
         #========== Stage 4: Filtering ==========
         await task_store.update_task_status(task_id, TaskStatus.filtering)
-        logger.info(f"Task {task_id}: filtering results")
+        logger.info(f"Task {task_id}: filtering results (oversample={oversample_count})")
 
         try :
-            papers_filtered  = await filter_papers_with_llm(user_query,papers_ranked,20)
+            papers_filtered = await filter_papers_with_llm(user_query, papers_ranked, 20)
+            # 过滤后截取到用户请求的数量
+            papers_filtered = papers_filtered[:intent.max_results]
         except Exception as e:
             logger.exception(f"Task {task_id}: Filering failed")
             await task_store.fail_task(task_id, f"Filering failed: {str(e)}")

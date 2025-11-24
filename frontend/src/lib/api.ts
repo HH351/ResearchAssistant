@@ -375,15 +375,15 @@ export interface CreateTaskResponse {
 export const searchAPI = {
   // 创建异步搜索任务（不等待完成，立即返回task_id）
   createTask: (query: string, limit = 10, workspaceId?: string): Promise<CreateTaskResponse> =>
-    api.post('/api/v1/search/tasks', { query, limit, workspace_id: workspaceId }),
+    api.post('/v1/search/tasks', { query, limit, workspace_id: workspaceId }),
 
   // 获取任务状态和进度
   getTaskStatus: (taskId: string): Promise<TaskStatus> =>
-    api.get(`/api/v1/search/tasks/${taskId}`),
+    api.get(`/v1/search/tasks/${taskId}`),
 
   // 搜索论文（同步等待完成，适用于不需要进度展示的场景）
   search: (query: string, limit = 10, workspaceId?: string): Promise<SearchResult> =>
-    api.post('/api/v1/search', { query, limit, workspace_id: workspaceId }),
+    api.post('/v1/search', { query, limit, workspace_id: workspaceId }),
 };
 
 // 论文API
