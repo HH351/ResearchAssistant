@@ -7,8 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status, Request
 from fastapi.responses import FileResponse, JSONResponse
+from config import settings
 from sqlalchemy.orm import Session
 import sys
 sys.path.append('..')
@@ -263,6 +264,19 @@ async def delete_paper(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="论文不存在"
         )
+
+    # 验证用户有权限删除该论文（通过workspace所有权）
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权删除该论文"
+        )
+
     db.delete(paper)
     db.commit()
     return {'message': '论文已删除'}
@@ -395,6 +409,7 @@ async def upload_papers(
 @router.get("/{paper_id}/pdf")
 async def get_pdf(
     paper_id: str,
+    request: Request,
     current_user: User = Depends(get_current_user),
     # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
@@ -446,11 +461,15 @@ async def get_pdf(
         )
 
     # 返回JSON格式（Content-Type: application/json，IDM不会拦截）
+    # 动态CORS: 检查请求来源是否在允许列表中
+    origin = request.headers.get("origin", "")
+    cors_header = origin if origin in settings.cors_origins_list else settings.cors_origins_list[0]
+
     return JSONResponse(
         content={"data": pdf_base64},
         headers={
             "Cache-Control": "public, max-age=31536000",
-            "Access-Control-Allow-Origin": "http://localhost:5173",
+            "Access-Control-Allow-Origin": cors_header,
             "Access-Control-Allow-Credentials": "true",
         }
     )

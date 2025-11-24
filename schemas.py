@@ -196,7 +196,6 @@ class TaskStatusResponse(BaseModel):
 
 class TaskFeedbackRequest(BaseModel):
     """Request for submitting user feedback to InternAgent"""
-    task_id: str
     feedback: dict  # Contains 'content' field with user feedback string
 
 class IdeaGenerationTaskCreate(BaseModel):
