@@ -603,6 +603,7 @@ class MindmapAgent:
 
         Uses enhanced system prompt with structured instructions, constraints, and examples.
         No text truncation - passes full STTF text to LLM.
+        Implements retry logic with exponential backoff for transient failures.
 
         Args:
             sttf_text: Complete STTF text with [Px.By] markers
@@ -611,8 +612,9 @@ class MindmapAgent:
             Minimal JSON mindmap dict with 3 fields per node
 
         Raises:
-            json.JSONDecodeError: LLM returned invalid JSON
-            Exception: LLM API call failed
+            json.JSONDecodeError: LLM returned invalid JSON after all retries
+            ValueError: LLM output is not valid JSON after all retries
+            Exception: LLM API call failed after all retries
         """
         system_prompt = """=== System Prompt ===
 You are an AI agent named "Academic Paper Structure Analyzer (Paper2Mind Specialist)".
@@ -744,43 +746,70 @@ Expected output (Pure JSON):
 Generate the JSON mindmap now.
 """
 
-        try:
-            # Call OpenAI API
-            response = self.llm_client.chat.completions.create(
-                model=settings.llm_model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.3,
-                response_format={"type": "json_object"}
-            )
+        max_retries = settings.llm_max_retries
+        last_error = None
+        json_str = None
 
-            # Extract JSON string
-            json_str = response.choices[0].message.content
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    logger.info(f"LLM retry attempt {attempt + 1}/{max_retries}")
 
-            # Clean potential markdown artifacts
-            json_str = json_str.strip()
-            if json_str.startswith("```json"):
-                json_str = json_str[7:]
-            if json_str.startswith("```"):
-                json_str = json_str[3:]
-            if json_str.endswith("```"):
-                json_str = json_str[:-3]
-            json_str = json_str.strip()
+                # Call OpenAI API
+                response = self.llm_client.chat.completions.create(
+                    model=settings.llm_model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.3,
+                    response_format={"type": "json_object"}
+                )
 
-            # Parse JSON
-            mindmap_json = json.loads(json_str)
-            return mindmap_json
+                # Extract JSON string
+                json_str = response.choices[0].message.content
 
-        except json.JSONDecodeError as e:
-            logger.error(f"LLM returned invalid JSON: {e}")
-            logger.error(f"LLM raw output: {json_str[:500] if 'json_str' in locals() else 'N/A'}...")
-            raise ValueError(f"LLM output is not valid JSON: {e}")
+                # Clean potential markdown artifacts
+                json_str = json_str.strip()
+                if json_str.startswith("```json"):
+                    json_str = json_str[7:]
+                if json_str.startswith("```"):
+                    json_str = json_str[3:]
+                if json_str.endswith("```"):
+                    json_str = json_str[:-3]
+                json_str = json_str.strip()
 
-        except Exception as e:
-            logger.error(f"LLM API call failed: {e}")
-            raise
+                # Parse JSON
+                mindmap_json = json.loads(json_str)
+
+                if attempt > 0:
+                    logger.info(f"LLM call succeeded on attempt {attempt + 1}")
+
+                return mindmap_json
+
+            except json.JSONDecodeError as e:
+                last_error = e
+                logger.warning(
+                    f"LLM returned invalid JSON on attempt {attempt + 1}/{max_retries}: {e}"
+                )
+                logger.debug(f"LLM raw output: {json_str[:500] if json_str else 'N/A'}...")
+                # Continue to retry
+                continue
+
+            except Exception as e:
+                last_error = e
+                logger.warning(f"LLM API call failed on attempt {attempt + 1}/{max_retries}: {e}")
+                # Continue to retry
+                continue
+
+        # All retries exhausted
+        if isinstance(last_error, json.JSONDecodeError):
+            logger.error(f"LLM returned invalid JSON after {max_retries} attempts")
+            logger.error(f"Last LLM raw output: {json_str[:500] if json_str else 'N/A'}...")
+            raise ValueError(f"LLM output is not valid JSON after {max_retries} attempts: {last_error}")
+        else:
+            logger.error(f"LLM API call failed after {max_retries} attempts: {last_error}")
+            raise last_error if last_error else Exception("LLM call failed with unknown error")
 
     @staticmethod
     def _validate_source_id_span(source_id: list[str]) -> tuple[bool, str]:

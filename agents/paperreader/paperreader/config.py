@@ -26,6 +26,10 @@ class Settings(BaseSettings):
         default="gpt-4o-mini",
         description="LLM model name",
     )
+    llm_max_retries: int = Field(
+        default=3,
+        description="Maximum retry attempts for LLM API calls",
+    )
 
     # HTTP & Polling Configuration
     request_timeout: int = Field(
