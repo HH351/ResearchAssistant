@@ -3,9 +3,11 @@ import { SearchResult } from '@/lib/api';
 interface EnhancedSearchResultCardProps {
   paper: SearchResult['results'][0];
   onAddToWorkspace?: (paper: SearchResult['results'][0]) => void;
+  isAdded?: boolean;
+  isInWorkspace?: boolean;
 }
 
-export default function EnhancedSearchResultCard({ paper, onAddToWorkspace }: EnhancedSearchResultCardProps) {
+export default function EnhancedSearchResultCard({ paper, onAddToWorkspace, isAdded = false, isInWorkspace = false }: EnhancedSearchResultCardProps) {
   const {
     title,
     authors,
@@ -21,10 +23,10 @@ export default function EnhancedSearchResultCard({ paper, onAddToWorkspace }: En
     relevance_score,
   } = paper;
 
-  // Format author names
+  // Format author names - handle both string[] and {name: string}[] formats
   const authorNames = authors
     ?.slice(0, 3)
-    .map((a: any) => a.name)
+    .map((a: any) => typeof a === 'string' ? a : a.name)
     .join(', ');
   const hasMoreAuthors = authors && authors.length > 3;
 
@@ -74,7 +76,7 @@ export default function EnhancedSearchResultCard({ paper, onAddToWorkspace }: En
       {/* Metrics row */}
       <div className="flex items-center gap-4 text-sm mb-3">
         {/* Citations */}
-        {citation_count > 0 && (
+        {citation_count !== undefined && citation_count > 0 && (
           <div className="flex items-center gap-1">
             <span className="text-gray-500">引用:</span>
             <span className="font-medium text-gray-900">{citation_count}</span>
@@ -118,13 +120,23 @@ export default function EnhancedSearchResultCard({ paper, onAddToWorkspace }: En
             📄 下载PDF
           </a>
         )}
-        {onAddToWorkspace && (
-          <button
-            onClick={() => onAddToWorkspace(paper)}
-            className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors"
-          >
-            ➕ 添加到工作空间
-          </button>
+        {isInWorkspace ? (
+          <span className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-blue-600 bg-blue-50 rounded">
+            📁 已在工作空间
+          </span>
+        ) : onAddToWorkspace && (
+          isAdded ? (
+            <span className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-green-600 bg-green-50 rounded">
+              ✓ 已添加
+            </span>
+          ) : (
+            <button
+              onClick={() => onAddToWorkspace(paper)}
+              className="inline-flex items-center px-3 py-1.5 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors"
+            >
+              ➕ 添加到工作空间
+            </button>
+          )
         )}
       </div>
     </div>

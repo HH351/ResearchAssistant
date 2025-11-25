@@ -289,7 +289,7 @@ class SearchService:
     def _map_paper_to_result(self, paper_data: dict) -> PaperSearchResult:
         """
         Map search agent paper format to PaperSearchResult schema.
-        Matches field names and types from search_api.md documentation.
+        Normalizes field names from search agent to frontend-expected names.
 
         Args:
             paper_data: Raw paper dict from search agent
@@ -305,12 +305,13 @@ class SearchService:
             title=paper_data.get("title", ""),
             authors=paper_data.get("authors"),  # Already List[str] from API
             abstract=paper_data.get("abstract"),
-            year=paper_data.get("year"),
+            # Normalize field names: search agent uses year/journal/citations
+            publication_year=paper_data.get("year") or paper_data.get("publication_year"),
             doi=paper_data.get("doi"),
-            journal=paper_data.get("journal"),
+            venue=paper_data.get("journal") or paper_data.get("venue"),
             url=paper_data.get("url"),
             pdf_url=paper_data.get("pdf_url"),
-            citations=paper_data.get("citations"),
+            citation_count=paper_data.get("citations") or paper_data.get("citation_count"),
             influential_citations=paper_data.get("influential_citations"),
             open_access=paper_data.get("open_access"),
             publication_types=paper_data.get("publication_types"),

@@ -197,11 +197,33 @@ export default function WorkspaceDetailPage() {
     handleSearch();
   };
 
+  // 已添加到工作空间的论文ID集合（本次会话中添加的）
+  const [addedPaperIds, setAddedPaperIds] = useState<Set<string>>(new Set());
+
+  // 检查论文是否已存在于工作空间
+  const isPaperInWorkspace = (searchPaper: any): boolean => {
+    // 通过 semantic_scholar_id 或 id 匹配
+    const searchId = searchPaper.semantic_scholar_id || searchPaper.id;
+    if (searchId) {
+      const exists = papers.some(p =>
+        p.semantic_scholar_id === searchId ||
+        p.semantic_scholar_id === searchPaper.id
+      );
+      if (exists) return true;
+    }
+    // 通过标题匹配（忽略大小写）
+    const searchTitle = searchPaper.title?.toLowerCase().trim();
+    if (searchTitle) {
+      return papers.some(p => p.title?.toLowerCase().trim() === searchTitle);
+    }
+    return false;
+  };
+
   const savePaper = async (paper: any) => {
     try {
       const data = await paperAPI.create({
         workspace_id: id!,
-        semantic_scholar_id: paper.semantic_scholar_id,
+        semantic_scholar_id: paper.semantic_scholar_id || paper.id,
         title: paper.title,
         authors: paper.authors,
         abstract: paper.abstract,
@@ -213,7 +235,10 @@ export default function WorkspaceDetailPage() {
 
       setPapers([data, ...papers]);
       setPaperStates({ ...paperStates, [data.id]: 'idle' });
-      setSearchResults(searchResults.filter(p => p.id !== paper.id));
+      // 保留搜索结果，标记已添加的论文
+      if (paper.id) {
+        setAddedPaperIds(prev => new Set(prev).add(paper.id));
+      }
     } catch (error) {
       console.error('Error saving paper:', error);
       setErrorMessage('保存论文失败，请稍后重试');
@@ -562,13 +587,19 @@ export default function WorkspaceDetailPage() {
             </h2>
             {searchResults.length > 0 ? (
               <div className="space-y-4">
-                {searchResults.map((paper, index) => (
-                  <EnhancedSearchResultCard
-                    key={paper.id || index}
-                    paper={paper}
-                    onAddToWorkspace={savePaper}
-                  />
-                ))}
+                {searchResults.map((paper, index) => {
+                  const inWorkspace = isPaperInWorkspace(paper);
+                  const justAdded = paper.id ? addedPaperIds.has(paper.id) : false;
+                  return (
+                    <EnhancedSearchResultCard
+                      key={paper.id || index}
+                      paper={paper}
+                      onAddToWorkspace={savePaper}
+                      isAdded={justAdded}
+                      isInWorkspace={inWorkspace}
+                    />
+                  );
+                })}
               </div>
             ) : !searching ? (
               <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">

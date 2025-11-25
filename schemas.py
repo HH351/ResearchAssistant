@@ -57,6 +57,8 @@ class PaperResponse(BaseModel):
     pdf_storage_url: Optional[str]
     effective_pdf_url: Optional[str]  # 有效的PDF URL: 优先pdf_url, 否则从pdf_storage_url构造
     semantic_scholar_id: Optional[str]
+    has_pdf: bool = False  # PDF可用性标志
+    pdf_source_type: Optional[str] = None  # PDF来源类型: "local" | "remote" | null
     created_at: datetime
     updated_at: datetime
 
@@ -276,17 +278,17 @@ class SearchAgentResult(BaseModel):
     sources_queried: List[str]
 
 class PaperSearchResult(BaseModel):
-    """Enhanced paper search result with agent metadata - matches search_api.md format"""
+    """Enhanced paper search result with agent metadata - normalized for frontend"""
     id: Optional[str] = None
     title: str
     authors: Optional[List[str]] = None  # Array of author names
     abstract: Optional[str] = None
-    year: Optional[int] = None  # Renamed from publication_year to match API
+    publication_year: Optional[int] = None
     doi: Optional[str] = None
-    journal: Optional[str] = None  # Renamed from venue
+    venue: Optional[str] = None
     url: Optional[str] = None
     pdf_url: Optional[str] = None
-    citations: Optional[int] = None  # Renamed from citation_count
+    citation_count: Optional[int] = None
     influential_citations: Optional[int] = None
     open_access: Optional[bool] = None
     publication_types: Optional[List[str]] = None

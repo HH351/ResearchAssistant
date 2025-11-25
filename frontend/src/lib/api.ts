@@ -340,7 +340,7 @@ export interface SearchResult {
     abstract?: string;
     publication_year?: number;
     venue?: string;
-    citation_count: number;
+    citation_count?: number;
     pdf_url?: string;
     semantic_scholar_id?: string;
     first_author_hindex?: number;
