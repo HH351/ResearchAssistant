@@ -87,30 +87,60 @@ class Paper(Base):
 
 
 class MindmapNode(Base):
+    """Mindmap node model with file-based storage for large content.
+
+    Content and bounding box data are stored in the file system (configured via
+    MINDMAP_STORAGE_DIR) to avoid database size bloat and enable lazy loading.
+    The @property decorators provide transparent backward compatibility.
+    """
     __tablename__ = "mindmap_nodes"
-    
+
     id = Column(String(36), primary_key=True, default=generate_uuid)
     paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
     node_id = Column(String(50))  # LLM生成的节点ID
     level = Column(Integer, nullable=False)
     node_type = Column(String(50))  # root, main, sub
     title = Column(String(500), nullable=False)
-    content = Column(Text)
+
+    # 文件路径列 - 替代原有的 content 和 bounding_box TEXT/JSON 列
+    content_path = Column(String(500), nullable=True)  # 相对于 MINDMAP_STORAGE_DIR 的路径
+    bounding_box_path = Column(String(500), nullable=True)  # 相对于 MINDMAP_STORAGE_DIR 的路径
+
     tags = Column(JSON)
     emoji = Column(String(10))
-    bounding_box = Column(JSON)
     page_number = Column(Integer)
     parent_node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="CASCADE"), index=True)
     order_index = Column(Integer, default=0)
     position_x = Column(Float)
     position_y = Column(Float)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-    
+
     # 关系
     paper = relationship("Paper", back_populates="mindmap_nodes")
     parent = relationship("MindmapNode", remote_side=[id], backref="children")
     conversations = relationship("Conversation", back_populates="node", cascade="all, delete-orphan")
     sessions = relationship("Session", back_populates="node")
+
+    # 惰性加载属性 - 透明地从文件系统加载内容，保持API向后兼容
+    @property
+    def content(self) -> str:
+        """Lazy load content from file system.
+
+        Returns empty string if file not found (graceful degradation).
+        This property maintains backward compatibility with existing code.
+        """
+        from utils.file_storage import load_node_content
+        return load_node_content(self.content_path) if self.content_path else ""
+
+    @property
+    def bounding_box(self):
+        """Lazy load bounding box from file system.
+
+        Returns None if file not found (graceful degradation).
+        This property maintains backward compatibility with existing code.
+        """
+        from utils.file_storage import load_node_bounding_box
+        return load_node_bounding_box(self.bounding_box_path) if self.bounding_box_path else None
 
 
 class MindmapSummary(Base):

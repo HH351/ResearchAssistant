@@ -15,6 +15,7 @@ from services.ai_service_client import AIServiceError
 from services.mind_service import MindService
 from typing import List, Dict
 from urllib.parse import urlparse
+from utils.file_storage import save_node_content, save_node_bounding_box
 
 router = APIRouter(prefix="/mindmap", tags=["思维导图"])
 
@@ -89,18 +90,46 @@ async def process_nodes(
     level: int = 1,
     order_index: int = 0
 ):
-    """递归处理节点树并存储"""
-    # 存储节点
+    """递归处理节点树并存储（使用文件系统存储大型内容）"""
+    # 准备文件路径字段
+    content_path = None
+    bounding_box_path = None
+
+    # 生成节点ID用于文件命名
+    new_node_id = node['id']
+
+    try:
+        # 保存内容到文件（如果存在）
+        content_data = node.get('content', node.get('topic', ''))
+        if content_data:
+            content_path = save_node_content(paper_id, new_node_id, content_data)
+            logger.debug(f"Saved content for node {new_node_id} to {content_path}")
+
+        # 保存边界框到文件（如果存在）
+        bbox_data = node.get('bounding_box')
+        if bbox_data:
+            bounding_box_path = save_node_bounding_box(paper_id, new_node_id, bbox_data)
+            logger.debug(f"Saved bounding box for node {new_node_id} to {bounding_box_path}")
+
+    except Exception as e:
+        logger.error(f"Failed to save files for node {new_node_id}: {e}")
+        # 回滚文件系统操作（如果需要）
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to save mindmap node files: {str(e)}"
+        )
+
+    # 创建数据库记录（仅存储元数据和文件路径）
     new_node = MindmapNode(
         paper_id=paper_id,
-        node_id=node['id'],
+        node_id=new_node_id,
         level=level,
         node_type='root' if level == 1 else 'main' if level == 2 else 'sub',
         title=node['topic'],
-        content=node.get('content', node['topic']),
+        content_path=content_path,  # 文件路径替代直接存储内容
+        bounding_box_path=bounding_box_path,  # 文件路径替代直接存储边界框
         tags=node.get('tags'),
         emoji=node.get('emoji'),
-        bounding_box=node.get('bounding_box'),
         page_number=node.get('page_number'),
         parent_node_id=parent_db_id,
         order_index=order_index
@@ -109,7 +138,7 @@ async def process_nodes(
     db.flush()
 
     # 保存映射
-    node_id_map[node['id']] = new_node.id
+    node_id_map[new_node_id] = new_node.id
 
     # 递归处理子节点
     if node.get('children'):
@@ -454,7 +483,7 @@ async def get_mindmap_summaries(
 ):
     """获取论文的思维导图总结节点"""
     summaries = db.query(MindmapSummary).filter(MindmapSummary.paper_id == paper_id).all()
-    return {'data': summaries}
+    return summaries
 
 @router.get("/{paper_id}/arrows")
 async def get_mindmap_arrows(
@@ -478,4 +507,4 @@ async def get_mindmap_arrows(
     else:
         logger.warning("No arrows found for this paper!")
 
-    return {'data': arrows}
+    return arrows

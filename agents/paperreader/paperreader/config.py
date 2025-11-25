@@ -40,6 +40,14 @@ class Settings(BaseSettings):
         default=40,
         description="Maximum polling retry attempts",
     )
+    mineru_poll_task_timeout: int = Field(
+        default=300,
+        description="MinerU task polling timeout in seconds (default: 5 minutes)",
+    )
+    mineru_poll_batch_timeout: int = Field(
+        default=600,
+        description="MinerU batch polling timeout in seconds (default: 10 minutes)",
+    )
 
     # Directory Configuration
     download_dir: str = Field(
@@ -75,6 +83,12 @@ class Settings(BaseSettings):
         description="Task retention time in hours",
     )
 
+    # Streaming Configuration
+    streaming_chunk_size: int = Field(
+        default=2,
+        description="Number of characters per SSE chunk for smooth streaming output (1-10)",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -90,3 +104,67 @@ class Settings(BaseSettings):
 
 # Global settings instance
 settings = Settings()
+
+
+def validate_config() -> tuple[bool, list[str]]:
+    """Validate critical configuration on startup.
+
+    Checks for required configuration values and validates timeout ranges.
+    Use SKIP_CONFIG_VALIDATION=true environment variable to skip validation
+    during development.
+
+    Returns:
+        Tuple of (is_valid, error_messages):
+            - is_valid: True if all validation checks pass, False otherwise
+            - error_messages: List of specific validation errors (empty if valid)
+
+    Example:
+        >>> is_valid, errors = validate_config()
+        >>> if not is_valid:
+        ...     for error in errors:
+        ...         print(f"Config error: {error}")
+    """
+    import os
+
+    # Check if validation should be skipped
+    if os.getenv("SKIP_CONFIG_VALIDATION", "").lower() in ("true", "1", "yes"):
+        return (True, [])
+
+    errors = []
+
+    # Check required authentication tokens
+    if not settings.mineru_token:
+        errors.append(
+            "MINERU_TOKEN not configured. "
+            "Set environment variable or add to .env file. "
+            "Obtain token from https://mineru.net/settings"
+        )
+
+    if not settings.llm_api_key:
+        errors.append(
+            "LLM_API_KEY not configured. "
+            "Set environment variable or add to .env file."
+        )
+
+    # Validate timeout ranges (must be positive)
+    if settings.request_timeout <= 0:
+        errors.append(
+            f"REQUEST_TIMEOUT must be greater than 0 (current: {settings.request_timeout})"
+        )
+
+    if settings.upload_timeout <= 0:
+        errors.append(
+            f"UPLOAD_TIMEOUT must be greater than 0 (current: {settings.upload_timeout})"
+        )
+
+    if settings.mineru_poll_task_timeout <= 0:
+        errors.append(
+            f"MINERU_POLL_TASK_TIMEOUT must be greater than 0 (current: {settings.mineru_poll_task_timeout})"
+        )
+
+    if settings.mineru_poll_batch_timeout <= 0:
+        errors.append(
+            f"MINERU_POLL_BATCH_TIMEOUT must be greater than 0 (current: {settings.mineru_poll_batch_timeout})"
+        )
+
+    return (len(errors) == 0, errors)

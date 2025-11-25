@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # 文件存储路径
     UPLOAD_DIR: str = "./uploads"
 
+    # Mindmap文件存储路径 (内容和边界框存储)
+    MINDMAP_STORAGE_DIR: str = "data/mindmaps"
+
     # 开发环境默认用户ID
     DEV_USER_ID: str = "0000000"
 

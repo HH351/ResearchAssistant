@@ -183,10 +183,8 @@ def format_paper_response(paper: Paper) -> dict:
         "pdf_source_type": pdf_source_type
     }
 
-    # 设置有效的PDF URL
-    if paper.pdf_url:
-        paper_dict["effective_pdf_url"] = paper.pdf_url
-    elif paper.pdf_storage_url:
+    # 设置有效的PDF URL - 始终使用代理端点以避免CORS问题
+    if paper.pdf_url or paper.pdf_storage_url:
         paper_dict["effective_pdf_url"] = f"/papers/{paper.id}/pdf"
 
     return paper_dict
@@ -554,7 +552,12 @@ async def get_pdf(
     # auth_result: dict = Depends(auth_integral_consume()),
     db: Session = Depends(get_db)
 ):
-    """获取论文PDF文件（返回base64编码的JSON以绕过IDM拦截）"""
+    """获取论文PDF文件（返回base64编码的JSON以绕过IDM拦截）
+
+    支持两种来源:
+    1. 本地文件 (pdf_storage_url) - 直接读取本地文件
+    2. 远程URL (pdf_url) - 代理请求，解决CORS问题
+    """
     paper = db.query(Paper).filter(Paper.id == paper_id).first()
 
     if not paper:
@@ -575,30 +578,41 @@ async def get_pdf(
             detail="无权访问该论文"
         )
 
-    if not paper.pdf_storage_url:
+    pdf_bytes = None
+
+    # 优先使用本地文件
+    if paper.pdf_storage_url:
+        pdf_path = Path(paper.pdf_storage_url)
+        if pdf_path.exists():
+            try:
+                with open(pdf_path, "rb") as f:
+                    pdf_bytes = f.read()
+                logger.debug(f"读取本地PDF文件: {pdf_path}")
+            except Exception as e:
+                logger.error(f"读取本地PDF文件失败: {e}")
+                # 继续尝试远程URL
+
+    # 如果没有本地文件，尝试代理远程URL
+    if pdf_bytes is None and paper.pdf_url:
+        try:
+            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+                response = await client.get(paper.pdf_url)
+                if response.status_code == 200:
+                    pdf_bytes = response.content
+                    logger.info(f"代理远程PDF成功: {paper.pdf_url}")
+                else:
+                    logger.error(f"远程PDF请求失败: {response.status_code} - {paper.pdf_url}")
+        except Exception as e:
+            logger.error(f"代理远程PDF失败: {e}")
+
+    if pdf_bytes is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF文件不存在"
+            detail="PDF文件不存在或无法获取"
         )
 
-    pdf_path = Path(paper.pdf_storage_url)
-
-    if not pdf_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="PDF文件不存在"
-        )
-
-    # 读取PDF文件并转换为base64
-    try:
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
-        pdf_base64 = base64.b64encode(pdf_bytes).decode('utf-8')
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"读取PDF文件失败: {str(e)}"
-        )
+    # 转换为base64
+    pdf_base64 = base64.b64encode(pdf_bytes).decode('utf-8')
 
     # 返回JSON格式（Content-Type: application/json，IDM不会拦截）
     # 动态CORS: 检查请求来源是否在允许列表中

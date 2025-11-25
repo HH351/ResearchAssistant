@@ -55,6 +55,12 @@ from paperreader.parsers.pdf_structures import (
 )
 from paperreader.parsers.sttf_builder import build_sttf_full_text
 from paperreader.utils.traceability import build_source_map
+from paperreader.utils.pdf_downloader import (
+    download_pdf_from_url,
+    PDFDownloadError,
+    FileSizeExceededError,
+    InvalidContentTypeError,
+)
 from paperreader.config import settings
 
 logger = logging.getLogger(__name__)
@@ -133,23 +139,64 @@ class MindmapAgent:
         logger.info("Starting MindmapAgent workflow")
         logger.debug(f"Initial state: pdf_source={state.pdf_source}, retries={state.retries}")
 
-        # Step 1: PDF Submission
-        state = self._step1_submit_pdf(state)
+        try:
+            # Step 1: PDF Submission
+            state = self._step1_submit_pdf(state)
 
-        # Step 2: MinerU Polling
-        state = self._step2_poll_mineru(state)
+            # Step 2: MinerU Polling
+            state = self._step2_poll_mineru(state)
 
-        # Step 3: JSON Parsing
-        state = self._step3_parse_json(state)
+            # Step 3: JSON Parsing
+            state = self._step3_parse_json(state)
 
-        # Step 4: STTF Generation
-        state = self._step4_generate_sttf(state)
+            # Step 4: STTF Generation
+            state = self._step4_generate_sttf(state)
 
-        # Step 5: LLM Mindmap Generation
-        state = self._step5_generate_mindmap(state)
+            # Step 5: LLM Mindmap Generation
+            state = self._step5_generate_mindmap(state)
 
-        logger.info("MindmapAgent workflow completed successfully")
-        return state
+            logger.info("MindmapAgent workflow completed successfully")
+            return state
+
+        finally:
+            # Always cleanup temporary files, even if workflow fails
+            self._cleanup_temp_file(state)
+
+    def _cleanup_temp_file(self, state: MindmapState) -> None:
+        """Delete temporary download file if it exists.
+
+        This method is called in the finally block of run() to ensure
+        temporary files are cleaned up after processing completes or fails.
+
+        Args:
+            state: MindmapState that may contain temp_download_path
+
+        Note:
+            - Failures during cleanup are logged but do not raise exceptions
+            - Missing files are handled gracefully (already deleted)
+            - Permission errors are logged as warnings
+        """
+        if not state.temp_download_path:
+            return
+
+        if state.temp_download_path.exists():
+            try:
+                state.temp_download_path.unlink()
+                logger.info(f"Cleaned up temporary file: {state.temp_download_path}")
+            except PermissionError:
+                logger.warning(
+                    f"Failed to delete temp file (insufficient permissions): "
+                    f"{state.temp_download_path}"
+                )
+            except Exception as e:
+                logger.warning(
+                    f"Failed to delete temp file: {state.temp_download_path}. "
+                    f"Error: {str(e)}"
+                )
+        else:
+            logger.debug(
+                f"Temp file already deleted or does not exist: {state.temp_download_path}"
+            )
 
     def _normalize_mineru_json(self, data: dict) -> dict:
         """Normalize MinerU v4 API JSON structure.
@@ -252,49 +299,72 @@ class MindmapAgent:
         logger.info("Step 1: PDF submission")
 
         try:
+            # Determine workflow: URL download + file upload OR direct file upload
+            pdf_file_path: Path
+
             if state.pdf_source.startswith("http://") or state.pdf_source.startswith("https://"):
-                # URL workflow
-                logger.info(f"URL workflow: submitting {state.pdf_source}")
-                task_id = self.mineru_client.create_extract_task({"url": state.pdf_source})
-                state.task_id = task_id
-                logger.info(f"URL submission successful, task_id: {task_id}")
-            else:
-                # File upload workflow
-                logger.info(f"File workflow: uploading {state.pdf_source}")
+                # URL workflow: Download PDF first, then use file upload
+                logger.info(f"URL detected: downloading PDF from {state.pdf_source}")
 
-                # Step 1: Get file info
-                file_path = Path(state.pdf_source)
-                if not file_path.exists():
-                    raise FileNotFoundError(f"PDF file not found: {state.pdf_source}")
-
-                file_size = file_path.stat().st_size
-                filename = file_path.name
-
-                # Validate file size (200MB limit)
-                MAX_FILE_SIZE = 200 * 1024 * 1024
-                if file_size > MAX_FILE_SIZE:
-                    raise ValueError(
-                        f"File size {file_size} bytes exceeds 200MB limit ({MAX_FILE_SIZE} bytes)"
+                try:
+                    # Download PDF to temporary directory
+                    temp_file = download_pdf_from_url(
+                        state.pdf_source,
+                        Path(settings.download_dir)
                     )
+                    state.temp_download_path = temp_file
+                    logger.info(f"PDF downloaded to temporary file: {temp_file}")
 
-                # Step 2: Request presigned upload URLs (following official API format)
-                logger.info(f"Requesting upload URLs for {filename} ({file_size} bytes)")
-                upload_data = self.mineru_client.apply_upload_urls(
-                    files=[{"name": filename, "is_ocr": False}]
+                    # Use downloaded file for upload workflow
+                    pdf_file_path = temp_file
+
+                except (PDFDownloadError, FileSizeExceededError, InvalidContentTypeError) as e:
+                    # Download errors are non-retryable
+                    logger.error(f"PDF download failed: {str(e)}")
+                    logger.error(
+                        "Troubleshooting: Check network connectivity, VPN settings, "
+                        "URL validity, and ensure PDF is accessible and under 200MB"
+                    )
+                    raise  # Re-raise without retry
+
+            else:
+                # Direct file upload workflow
+                logger.info(f"File workflow: uploading {state.pdf_source}")
+                pdf_file_path = Path(state.pdf_source)
+
+            # Common file upload workflow for both URL and local file
+            # Step 1: Validate file exists
+            if not pdf_file_path.exists():
+                raise FileNotFoundError(f"PDF file not found: {pdf_file_path}")
+
+            file_size = pdf_file_path.stat().st_size
+            filename = pdf_file_path.name
+
+            # Validate file size (200MB limit)
+            MAX_FILE_SIZE = 200 * 1024 * 1024
+            if file_size > MAX_FILE_SIZE:
+                raise ValueError(
+                    f"File size {file_size} bytes exceeds 200MB limit ({MAX_FILE_SIZE} bytes)"
                 )
-                batch_id = upload_data["batch_id"]
-                presigned_url = upload_data["file_urls"][0]
-                logger.info(f"Received batch_id: {batch_id}")
 
-                # Step 3: Upload file to S3
-                logger.info(f"Uploading file to S3...")
-                self.mineru_client.upload_file(presigned_url, file_path)
-                logger.info(f"File upload completed")
+            # Step 2: Request presigned upload URLs (following official API format)
+            logger.info(f"Requesting upload URLs for {filename} ({file_size} bytes)")
+            upload_data = self.mineru_client.apply_upload_urls(
+                files=[{"name": filename, "is_ocr": False}]
+            )
+            batch_id = upload_data["batch_id"]
+            presigned_url = upload_data["file_urls"][0]
+            logger.info(f"Received batch_id: {batch_id}")
 
-                # Step 4: Processing is automatic after file upload (per official docs)
-                # No need to call create_extract_batch - system auto-submits task
-                state.batch_id = batch_id
-                logger.info(f"File upload complete, batch processing will start automatically: {batch_id}")
+            # Step 3: Upload file to S3
+            logger.info(f"Uploading file to S3...")
+            self.mineru_client.upload_file(presigned_url, pdf_file_path)
+            logger.info(f"File upload completed")
+
+            # Step 4: Processing is automatic after file upload (per official docs)
+            # No need to call create_extract_batch - system auto-submits task
+            state.batch_id = batch_id
+            logger.info(f"File upload complete, batch processing will start automatically: {batch_id}")
 
             return state
 
@@ -337,7 +407,7 @@ class MindmapAgent:
                 logger.info(f"Polling task_id: {task_id}")
 
                 # Use poll_task with timeout
-                task_data = self.mineru_client.poll_task(task_id, timeout=300)
+                task_data = self.mineru_client.poll_task(task_id, timeout=settings.mineru_poll_task_timeout)
 
                 # Download and extract ZIP
                 full_zip_url = task_data["full_zip_url"]
@@ -361,7 +431,7 @@ class MindmapAgent:
                 logger.info(f"Polling batch_id: {batch_id}")
 
                 # Use poll_batch with longer timeout
-                batch_data = self.mineru_client.poll_batch(batch_id, timeout=600)
+                batch_data = self.mineru_client.poll_batch(batch_id, timeout=settings.mineru_poll_batch_timeout)
 
                 # Get first (and only) file result
                 extract_results = batch_data.get("extract_result", [])

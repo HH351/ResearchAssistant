@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from paperreader import __version__
-from paperreader.config import Settings, settings
+from paperreader.config import Settings, settings, validate_config
 from paperreader.pipelines.pdf_to_mindmap import run_pipeline
 from paperreader.utils.console_output import (
     count_mindmap_nodes,
@@ -271,31 +271,6 @@ def create_output_directory(custom_dir: str | None = None) -> Path:
     return output_dir
 
 
-def validate_config() -> bool:
-    """Validate critical configuration.
-
-    Returns:
-        True if configuration is valid, False otherwise.
-    """
-    issues = []
-
-    if not settings.mineru_token:
-        issues.append("MINERU_TOKEN not configured")
-
-    if not settings.llm_api_key:
-        issues.append("LLM_API_KEY not configured")
-
-    if issues:
-        logger.error("Configuration validation failed:")
-        for issue in issues:
-            logger.error("  - %s", issue)
-        logger.info("Set environment variables or create .env file")
-        logger.info("See .env.example for template")
-        return False
-
-    return True
-
-
 def build_rich_tree(mindmap_json: dict, parent_tree: Tree = None) -> Tree:
     """Build a rich Tree visualization from JSON mindmap.
 
@@ -372,8 +347,9 @@ Examples:
         "--pdf",
         type=str,
         metavar="PATH_OR_URL",
-        help="Input PDF file path or URL (http/https)",
-        default='/mnt/f/mywork/arxiv_proj/paperreader/sample_pdf/2504.09377v2.pdf'
+        help="Input PDF file path or URL (http/https). Supports both local files and remote URLs.",
+        required=False,  # Will be validated manually to allow --validate mode
+        default='/mnt/f/mywork/arxiv_proj/research-assistant/agents/paperreader/sample_pdf/2505.16938v3.pdf',
     )
 
     # Output configuration
@@ -495,7 +471,13 @@ Examples:
 
     # Legacy validation mode
     if legacy_mode:
-        if not validate_config():
+        is_valid, errors = validate_config()
+        if not is_valid:
+            logger.error("Configuration validation failed:")
+            for error in errors:
+                logger.error("  - %s", error)
+            logger.info("Set environment variables or create .env file")
+            logger.info("See .env.example for template")
             return 1
 
         print("✅ Environment setup complete")
@@ -512,7 +494,13 @@ Examples:
         return 0
 
     # Pipeline execution mode
-    if not validate_config():
+    is_valid, errors = validate_config()
+    if not is_valid:
+        logger.error("Configuration validation failed:")
+        for error in errors:
+            logger.error("  - %s", error)
+        logger.info("Set environment variables or create .env file")
+        logger.info("See .env.example for template")
         return 1
 
     # Create output directory

@@ -6,8 +6,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-from paperreader.api.routes import mindmap
+from paperreader.api.routes import mindmap, summary
 from paperreader.api.models import ErrorResponse
+from paperreader.config import validate_config
 from paperreader.utils.logging_config import setup_logging
 
 setup_logging()
@@ -18,10 +19,31 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Application lifespan context manager.
 
+    Validates configuration on startup and manages application lifecycle.
+
     Args:
         app: FastAPI application instance
+
+    Raises:
+        RuntimeError: If configuration validation fails
+
+    Note:
+        Set SKIP_CONFIG_VALIDATION=true environment variable to skip
+        validation during development.
     """
     logger.info("Starting PaperReader API service...")
+
+    # Validate configuration on startup
+    is_valid, errors = validate_config()
+    if not is_valid:
+        logger.error("Configuration validation failed:")
+        for error in errors:
+            logger.error(f"  - {error}")
+        logger.error("Set environment variables or create .env file")
+        logger.error("Use SKIP_CONFIG_VALIDATION=true to bypass validation (development only)")
+        raise RuntimeError("Invalid configuration. Check logs for details.")
+
+    logger.info("Configuration validated successfully")
     yield
     logger.info("Shutting down PaperReader API service...")
 
@@ -41,6 +63,7 @@ def create_app() -> FastAPI:
 
     # Include routers
     app.include_router(mindmap.router, prefix="/api/v1", tags=["mindmap"])
+    app.include_router(summary.router, prefix="/api/v1", tags=["summary"])
 
     # Exception handlers
     @app.exception_handler(HTTPException)

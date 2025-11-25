@@ -16,7 +16,8 @@ State progresses through these stages:
 5. After LLM: mindmap_json populated (with level and original_text enrichment)
 """
 
-from typing import Dict, Optional
+from pathlib import Path
+from typing import Dict, Literal, Optional
 from pydantic import BaseModel, Field
 
 from paperreader.parsers.pdf_structures import Root
@@ -33,6 +34,12 @@ class MindmapState(BaseModel):
     pdf_source: str = Field(
         ...,
         description="PDF source: URL (http/https) or local file path. Used in Phase 1 to determine submission workflow."
+    )
+
+    # Temporary file tracking for cleanup
+    temp_download_path: Optional[Path] = Field(
+        default=None,
+        description="Temporary file path for downloaded PDFs. When pdf_source is a URL, the PDF is downloaded to this temporary location and must be cleaned up after processing completes or fails."
     )
 
     # Phase 1: MinerU API tracking
@@ -81,3 +88,57 @@ class MindmapState(BaseModel):
     )
 
     model_config = {"arbitrary_types_allowed": True}  # Allow Root dataclass
+
+
+class SummaryState(BaseModel):
+    """Pydantic state model for text summarization workflow.
+
+    This model tracks the workflow progress for generating stylized summaries
+    of arbitrary text content. Supports three distinct writing styles optimized for
+    different audiences and use cases.
+
+    Workflow stages:
+    1. Initial: text and style provided by user
+    2. After agent.run(): summary and metadata populated (success path)
+    3. Error path: error field populated if generation fails
+
+    Style descriptions:
+    - "blog": Conversational, engaging tone suitable for general audiences
+    - "beginner": Beginner-friendly explanations avoiding technical jargon
+    - "professional": Formal academic style with precise terminology
+    """
+
+    # Input fields (required)
+    text: str = Field(
+        ...,
+        description="Text content to summarize (10-200000 characters).",
+        min_length=10,
+        max_length=200000
+    )
+
+    style: Literal["blog", "beginner", "professional"] = Field(
+        ...,
+        description="Summary style: 'blog' (conversational), 'beginner' (simple), 'professional' (academic)"
+    )
+
+    language: str = Field(
+        default="zh",
+        description="Output language code (default: 'zh' for Chinese)."
+    )
+
+    # Output fields (populated by agent)
+    summary: Optional[str] = Field(
+        default=None,
+        description="Generated summary text in the specified style and language."
+    )
+
+    metadata: Optional[dict] = Field(
+        default=None,
+        description="Generation metadata: {timestamp, original_length, summary_length, llm_model, tokens_used}"
+    )
+
+    # Error tracking
+    error: Optional[str] = Field(
+        default=None,
+        description="Error message if generation failed."
+    )

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 from pydantic import BaseModel, Field, HttpUrl
 
 
@@ -73,3 +73,32 @@ class ErrorResponse(BaseModel):
     error: str = Field(..., description="Error type or code")
     message: str = Field(..., description="Human-readable error message")
     detail: Optional[str] = Field(None, description="Additional error details")
+
+
+class SummaryRequest(BaseModel):
+    """Request model for text summary generation.
+
+    Note: Text exceeding 200000 characters will be auto-truncated to first 200000 chars.
+    """
+
+    text: str = Field(
+        ...,
+        min_length=10,
+        description="Text to summarize (min 10 characters, auto-truncated if >200000)",
+    )
+    style: Literal["blog", "beginner", "professional"] = Field(
+        ...,
+        description="Writing style for summary: blog (conversational), beginner (simple), professional (formal)",
+    )
+    language: str = Field(
+        "zh",
+        description="Output language (default: Chinese)",
+    )
+
+
+class SummaryResponse(BaseModel):
+    """Response model for summary generation."""
+
+    summary: str = Field(..., description="Generated summary text")
+    metadata: Dict[str, Any] = Field(..., description="Generation metadata (timestamp, lengths, model, tokens)")
+    error: Optional[str] = Field(None, description="Error message if generation failed")

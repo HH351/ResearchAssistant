@@ -64,11 +64,6 @@ class MindService:
             'file': open(file_path, 'rb')  # Simple form: field name is 'file'
         }
 
-        # Alternative explicit form with filename and content-type:
-        # files = {
-        #     'file': (file_path.name, open(file_path, 'rb'), 'application/pdf')
-        # }
-
         try:
             return await self.client.request(
                 method="POST",
@@ -80,9 +75,7 @@ class MindService:
             files['file'].close()
 
 
-    async def submit_pdf_url(
-        self, pdf_url: str
-    ) -> Dict[str, Any]:
+    async def submit_pdf_url(self, pdf_url: str) -> Dict[str, Any]:
         """
         Submit a PDF URL to Mind API for mindmap generation.
 

@@ -1304,7 +1304,7 @@ export default function PaperReadingPage() {
     try {
       // Create SSE connection
       const userId = getOrCreateUserId();
-      const response = await fetch(`${API_BASE_URL}/api/v1/summary`, {
+      const response = await fetch('/api/v1/summary', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
