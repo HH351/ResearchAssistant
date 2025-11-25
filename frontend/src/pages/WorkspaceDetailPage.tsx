@@ -1,11 +1,12 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Search, ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX } from 'lucide-react';
+import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
 import SearchProgressIndicator from '../components/SearchProgressIndicator';
 import EnhancedSearchResultCard from '../components/EnhancedSearchResultCard';
+import StructuredSearchForm from '../components/StructuredSearchForm';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
 
@@ -22,7 +23,7 @@ export default function WorkspaceDetailPage() {
   
   // Search state
   const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [query, setQuery] = useState('');
+  const [lastSearchQuery, setLastSearchQuery] = useState('');
   const [totalSearchResults, setTotalSearchResults] = useState(0);
   const [searchPerformed, setSearchPerformed] = useState(false);
 
@@ -89,14 +90,14 @@ export default function WorkspaceDetailPage() {
     setPaperStates(states);
   };
 
-  const handleSearch = async () => {
-    const queryToSearch = query.trim();
-    if (!queryToSearch) return;
+  const handleSearch = async (queryToSearch: string) => {
+    if (!queryToSearch.trim()) return;
 
     setSearching(true);
     setErrorMessage('');
     setSearchPerformed(true);
     setSearchResults([]);
+    setLastSearchQuery(queryToSearch);
 
     try {
       // 创建异步搜索任务，获取task_id
@@ -190,11 +191,6 @@ export default function WorkspaceDetailPage() {
         error: error.message || '搜索失败',
       });
     }
-  };
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    handleSearch();
   };
 
   // 已添加到工作空间的论文ID集合（本次会话中添加的）
@@ -471,44 +467,33 @@ export default function WorkspaceDetailPage() {
         )}
 
         <div className="mb-12">
-          <div className="max-w-5xl flex items-center space-x-4">
-            <form onSubmit={handleSearchSubmit} className="flex-1">
-              <div className="relative">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-500" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="例如：找最近6个月关于大语言模型代码生成的高引用论文"
-                  className="w-full pl-12 pr-4 py-4 border-2 border-neutral-200 rounded-lg focus:outline-none focus:border-primary-500 text-body"
+          <div className="max-w-5xl">
+            <div className="flex items-start space-x-4">
+              <div className="flex-1">
+                <StructuredSearchForm
+                  onSearch={handleSearch}
+                  searching={searching}
+                  searchCost={getCost('search') ?? undefined}
                 />
-                <button
-                  type="submit"
-                  disabled={searching}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 px-6 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50 flex items-center gap-2"
-                >
-                  {searching ? '搜索中...' : '搜索'}
-                  {getCost('search') && <PhotonBadge cost={getCost('search')!} />}
-                </button>
               </div>
-            </form>
 
-            <button
-              onClick={() => setIsUploadModalOpen(true)}
-              className="flex items-center space-x-2 px-4 py-4 border-2 border-neutral-200 rounded-lg hover:border-primary-400 hover:text-primary-600 transition-colors group"
-              title="上传PDF论文"
-            >
-              <Upload className="w-5 h-5 text-neutral-500 group-hover:text-primary-600" />
-              <span className="text-body font-medium">上传</span>
-            </button>
-          </div>
-
-          {/* 搜索进度指示器 */}
-          {searching && taskStatus && (
-            <div className="max-w-5xl mt-4">
-              <SearchProgressIndicator status={taskStatus} />
+              <button
+                onClick={() => setIsUploadModalOpen(true)}
+                className="flex items-center space-x-2 px-4 py-4 border-2 border-neutral-200 rounded-lg hover:border-primary-400 hover:text-primary-600 transition-colors group"
+                title="上传PDF论文"
+              >
+                <Upload className="w-5 h-5 text-neutral-500 group-hover:text-primary-600" />
+                <span className="text-body font-medium">上传</span>
+              </button>
             </div>
-          )}
+
+            {/* 搜索进度指示器 */}
+            {searching && taskStatus && (
+              <div className="mt-4">
+                <SearchProgressIndicator status={taskStatus} />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="mb-12">
@@ -604,7 +589,7 @@ export default function WorkspaceDetailPage() {
             ) : !searching ? (
               <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">
                 <p className="text-body text-neutral-500">
-                  未找到与 "{query}" 相关的论文
+                  未找到与 "{lastSearchQuery}" 相关的论文
                 </p>
               </div>
             ) : null}

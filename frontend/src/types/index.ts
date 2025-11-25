@@ -92,3 +92,14 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
 }
+
+// 结构化搜索条件接口
+export interface SearchFilters {
+  keywords: string;           // 关键词 (必填)
+  venue?: string;             // 发表期刊/会议
+  author?: string;            // 作者
+  timeRange?: string;         // 时间范围 (如: 2020-2024, 近三年, 最近6个月)
+  publicationType?: string;   // 出版类型 (如: journal, conference, preprint)
+  minCitations?: number;      // 引用数下限
+  sortBy?: string;            // 排序方式 (如: relevance, citations, date)
+}
