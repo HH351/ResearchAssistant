@@ -3,6 +3,7 @@ import re
 import uuid
 import base64
 import logging
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -10,7 +11,7 @@ from urllib.parse import urlparse, unquote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, status, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from config import settings
 from sqlalchemy.orm import Session
 import sys
@@ -176,16 +177,24 @@ def format_paper_response(paper: Paper) -> dict:
         "pdf_url": paper.pdf_url,
         "pdf_storage_url": paper.pdf_storage_url,
         "semantic_scholar_id": paper.semantic_scholar_id,
+        "mindmap_task_id": paper.mindmap_task_id,
         "created_at": paper.created_at,
         "updated_at": paper.updated_at,
         "effective_pdf_url": None,
         "has_pdf": has_pdf,
-        "pdf_source_type": pdf_source_type
+        "pdf_source_type": pdf_source_type,
+        # 思维导图状态（避免前端逐个请求节点列表带来的延迟）
+        "mindmap_node_count": len(paper.mindmap_nodes) if paper.mindmap_nodes else 0,
+        "has_mindmap": bool(paper.mindmap_nodes)
     }
 
-    # 设置有效的PDF URL - 始终使用代理端点以避免CORS问题
-    if paper.pdf_url or paper.pdf_storage_url:
+    # 设置有效的PDF URL
+    # - 本地/存储文件：使用代理端点，处理鉴权和跨域
+    # - 在线PDF：返回原始URL，前端优先直连，必要时再回退代理
+    if paper.pdf_file_path or paper.pdf_storage_url:
         paper_dict["effective_pdf_url"] = f"/papers/{paper.id}/pdf"
+    elif paper.pdf_url:
+        paper_dict["effective_pdf_url"] = paper.pdf_url
 
     return paper_dict
 
@@ -619,11 +628,28 @@ async def get_pdf(
     origin = request.headers.get("origin", "")
     cors_header = origin if origin in settings.cors_origins_list else settings.cors_origins_list[0]
 
-    return JSONResponse(
-        content={"data": pdf_base64},
+    # 构建完整的JSON响应体
+    response_content = {"data": pdf_base64}
+    response_body = json.dumps(response_content)
+    response_bytes = response_body.encode('utf-8')
+    content_length = len(response_bytes)
+
+    # 使用分块流式传输，每块64KB，让前端能够追踪下载进度
+    CHUNK_SIZE = 64 * 1024  # 64KB chunks
+
+    def generate_chunks():
+        """同步生成器：分块发送JSON数据"""
+        for i in range(0, content_length, CHUNK_SIZE):
+            yield response_bytes[i:i + CHUNK_SIZE]
+
+    return StreamingResponse(
+        generate_chunks(),
+        media_type="application/json",
         headers={
             "Cache-Control": "public, max-age=31536000",
             "Access-Control-Allow-Origin": cors_header,
             "Access-Control-Allow-Credentials": "true",
+            "Content-Length": str(content_length),
+            "Access-Control-Expose-Headers": "Content-Length",
         }
     )

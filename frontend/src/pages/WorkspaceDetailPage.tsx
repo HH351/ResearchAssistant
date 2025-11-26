@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
@@ -20,6 +20,9 @@ export default function WorkspaceDetailPage() {
   const [papers, setPapers] = useState<Paper[]>([]);
   const [paperStates, setPaperStates] = useState<Record<string, 'idle' | 'parsing' | 'ready' | 'error'>>({});
   const [paperProgress, setPaperProgress] = useState<Record<string, number>>({});
+
+  // 跟踪正在轮询的任务，避免重复轮询
+  const pollingTasksRef = useRef<Set<string>>(new Set());
 
   // Search state
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -63,7 +66,7 @@ export default function WorkspaceDetailPage() {
       setPapers(sortedData);
 
       if (sortedData.length > 0) {
-        await checkMindmapStatus(sortedData);
+        checkMindmapStatus(sortedData);
       }
     } catch (error) {
       console.error('Error loading papers:', error);
@@ -72,25 +75,88 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  const checkMindmapStatus = async (papersList: Paper[]) => {
+  // 统一的轮询函数：轮询思维导图生成任务进度
+  const pollMindmapProgress = useCallback((paperId: string, taskId: string) => {
+    // 如果已经在轮询这个任务，跳过
+    if (pollingTasksRef.current.has(taskId)) {
+      console.log(`任务 ${taskId} 已在轮询中，跳过`);
+      return;
+    }
+
+    pollingTasksRef.current.add(taskId);
+    console.log(`开始轮询任务 ${taskId} (paper: ${paperId})`);
+
+    const pollInterval = 2000;
+    const maxPolls = 150;
+    let pollCount = 0;
+
+    const poll = async (): Promise<void> => {
+      try {
+        pollCount++;
+        const progressResult = await mindmapAPI.getProgress(taskId);
+        const { status, progress } = progressResult.data;
+
+        console.log(`任务 ${taskId} 进度: ${status} - ${progress}%`);
+
+        setPaperProgress(prev => ({ ...prev, [paperId]: progress }));
+
+        if (status === 'completed') {
+          // 完成后调用 complete 保存结果
+          await mindmapAPI.complete(taskId, paperId);
+
+          setPaperStates(prev => ({ ...prev, [paperId]: 'ready' }));
+          setPaperProgress(prev => ({ ...prev, [paperId]: 100 }));
+          pollingTasksRef.current.delete(taskId);
+          setErrorMessage('');
+
+          // 自动跳转
+          setTimeout(() => {
+            navigate(`/papers/${paperId}`);
+          }, 500);
+          return;
+        } else if (status === 'failed') {
+          throw new Error('思维导图生成失败');
+        } else if (pollCount >= maxPolls) {
+          throw new Error('思维导图生成超时，请稍后刷新页面查看');
+        } else {
+          setTimeout(poll, pollInterval);
+        }
+      } catch (error: any) {
+        console.error('轮询进度错误:', error);
+        setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
+        setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
+        pollingTasksRef.current.delete(taskId);
+        setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}`);
+      }
+    };
+
+    // 立即开始第一次轮询
+    setTimeout(poll, 500);
+  }, [navigate]);
+
+  const checkMindmapStatus = useCallback((papersList: Paper[]) => {
     const states: Record<string, 'idle' | 'parsing' | 'ready' | 'error'> = {};
+    const progressMap: Record<string, number> = {};
 
     for (const paper of papersList) {
-      try {
-        const nodes = await mindmapAPI.getNodes(paper.id);
+      const hasMindmap = paper.has_mindmap || (paper.mindmap_node_count ?? 0) > 0;
 
-        if (nodes && nodes.length > 0) {
-          states[paper.id] = 'ready';
-        } else {
-          states[paper.id] = 'idle';
-        }
-      } catch {
+      if (paper.mindmap_task_id) {
+        // 有进行中的任务，设为 parsing 状态并恢复轮询
+        states[paper.id] = 'parsing';
+        progressMap[paper.id] = 10; // 初始进度
+        pollMindmapProgress(paper.id, paper.mindmap_task_id);
+      } else if (hasMindmap) {
+        states[paper.id] = 'ready';
+        progressMap[paper.id] = 100;
+      } else {
         states[paper.id] = 'idle';
       }
     }
 
     setPaperStates(states);
-  };
+    setPaperProgress(prev => ({ ...prev, ...progressMap }));
+  }, [pollMindmapProgress]);
 
   const handleSearch = async (queryToSearch: string) => {
     if (!queryToSearch.trim()) return;
@@ -234,60 +300,19 @@ export default function WorkspaceDetailPage() {
         return;
       }
 
-      setPaperStates({ ...paperStates, [paperId]: 'parsing' });
-      setPaperProgress({ ...paperProgress, [paperId]: 0 });
+      setPaperStates(prev => ({ ...prev, [paperId]: 'parsing' }));
+      setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
       setErrorMessage('');
 
       const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url);
       const taskId = parseResult.data.task_id;
 
-      const pollInterval = 2000;
-      const maxPolls = 150;
-      let pollCount = 0;
-
-      const pollProgress = async (): Promise<void> => {
-        try {
-          pollCount++;
-
-          const progressResult = await mindmapAPI.getProgress(taskId);
-          const { status, progress } = progressResult.data;
-
-          console.log(`任务进度: ${status} - ${progress}%`);
-
-          setPaperProgress(prev => ({ ...prev, [paperId]: progress }));
-
-          if (status === 'completed') {
-            await mindmapAPI.complete(taskId, paperId);
-
-            setPaperStates(prev => ({ ...prev, [paperId]: 'ready' }));
-            setPaperProgress(prev => ({ ...prev, [paperId]: 100 }));
-            setErrorMessage('');
-
-            setTimeout(() => {
-              navigate(`/papers/${paperId}`);
-            }, 500);
-
-            return;
-          } else if (status === 'failed') {
-            throw new Error('思维导图生成失败');
-          } else if (pollCount >= maxPolls) {
-            throw new Error('思维导图生成超时，请稍后刷新页面查看');
-          } else {
-            setTimeout(() => pollProgress(), pollInterval);
-          }
-        } catch (error: any) {
-          console.error('轮询进度错误:', error);
-          setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
-          setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
-          setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}`);
-        }
-      };
-
-      setTimeout(() => pollProgress(), pollInterval);
+      // 使用统一的轮询函数
+      pollMindmapProgress(paperId, taskId);
 
     } catch (error: any) {
       console.error('Error generating mindmap:', error);
-      setPaperStates({ ...paperStates, [paperId]: 'error' });
+      setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
       setErrorMessage(`提交任务失败：${error.message || '未知错误'}`);
     }
   };

@@ -74,6 +74,7 @@ class Paper(Base):
     pdf_storage_url = Column(Text)  # API endpoint路径（如 /papers/xxx/pdf）
     pdf_file_path = Column(Text)  # 实际文件系统的绝对路径（如 /mnt/data/uploads/file.pdf）
     semantic_scholar_id = Column(String(255), index=True)
+    mindmap_task_id = Column(String(100), nullable=True)  # 当前正在进行的思维导图生成任务ID
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     

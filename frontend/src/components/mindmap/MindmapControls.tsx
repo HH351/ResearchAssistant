@@ -26,7 +26,7 @@ export const MindmapControls = ({
         <button
           onClick={onZoomOut}
           className="p-2 rounded hover:bg-gray-100 transition-colors"
-          title="Zoom Out"
+          title="缩小"
         >
           <ZoomOut className="w-4 h-4 text-gray-700" />
         </button>
@@ -36,14 +36,14 @@ export const MindmapControls = ({
         <button
           onClick={onZoomIn}
           className="p-2 rounded hover:bg-gray-100 transition-colors"
-          title="Zoom In"
+          title="放大"
         >
           <ZoomIn className="w-4 h-4 text-gray-700" />
         </button>
         <button
           onClick={onReset}
           className="p-2 rounded hover:bg-gray-100 transition-colors"
-          title="Reset Zoom"
+          title="重置缩放"
         >
           <Home className="w-4 h-4 text-gray-700" />
         </button>
@@ -54,13 +54,13 @@ export const MindmapControls = ({
             onClick={onCollapseAll}
             className="px-2 py-1 text-xs rounded hover:bg-gray-100 transition-colors"
           >
-            Collapse All
+            全部折叠
           </button>
           <button
             onClick={onExpandAll}
             className="px-2 py-1 text-xs rounded hover:bg-gray-100 transition-colors"
           >
-            Expand All
+            全部展开
           </button>
         </div>
       )}

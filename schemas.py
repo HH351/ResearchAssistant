@@ -60,6 +60,9 @@ class PaperResponse(BaseModel):
     semantic_scholar_id: Optional[str]
     has_pdf: bool = False  # PDF可用性标志
     pdf_source_type: Optional[str] = None  # PDF来源类型: "local" | "remote" | null
+    mindmap_task_id: Optional[str] = None  # 正在进行的思维导图生成任务ID
+    has_mindmap: bool = False  # 是否已有思维导图数据
+    mindmap_node_count: int = 0  # 思维导图节点数量
     created_at: datetime
     updated_at: datetime
 

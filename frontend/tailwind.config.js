@@ -39,14 +39,17 @@ module.exports = {
 				},
 				success: {
 					500: '#10B981',
+					600: '#059669',
 					DEFAULT: '#10B981',
 				},
 				warning: {
 					500: '#F59E0B',
+					600: '#D97706',
 					DEFAULT: '#F59E0B',
 				},
 				error: {
 					500: '#EF4444',
+					600: '#DC2626',
 					DEFAULT: '#EF4444',
 				},
 				info: {
@@ -60,6 +63,23 @@ module.exports = {
 				background: {
 					page: '#FAFAFA',
 					surface: '#FFFFFF',
+				},
+				// Premium Dark Theme Colors - Apple/Google Inspired
+				dark: {
+					base: '#09090B',      // Deep black with slight warmth
+					surface: '#0F0F12',   // Elevated surface
+					elevated: '#18181B',  // Cards and containers
+					hover: '#1F1F23',     // Hover states
+					'border-subtle': '#27272A',
+					'border-default': '#3F3F46',
+					'border-accent': '#52525B',
+				},
+				// Accent colors for magical dark theme
+				accent: {
+					blue: '#3B82F6',
+					purple: '#8B5CF6',
+					cyan: '#06B6D4',
+					glow: 'rgba(59, 130, 246, 0.15)',
 				},
 			},
 			spacing: {
@@ -83,6 +103,15 @@ module.exports = {
 				'sm': '0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06)',
 				'md': '0 10px 15px rgba(0, 0, 0, 0.1), 0 4px 6px rgba(0, 0, 0, 0.05)',
 				'lg': '0 20px 25px rgba(0, 0, 0, 0.1), 0 10px 10px rgba(0, 0, 0, 0.04)',
+				// Premium dark shadows
+				'dark-sm': '0 1px 2px rgba(0, 0, 0, 0.4)',
+				'dark-md': '0 4px 16px rgba(0, 0, 0, 0.5)',
+				'dark-lg': '0 8px 32px rgba(0, 0, 0, 0.6)',
+				'dark-xl': '0 16px 48px rgba(0, 0, 0, 0.7)',
+				// Glow effects for magical feel
+				'glow-blue': '0 0 20px rgba(59, 130, 246, 0.3)',
+				'glow-purple': '0 0 20px rgba(139, 92, 246, 0.3)',
+				'glow-subtle': '0 0 40px rgba(59, 130, 246, 0.1)',
 			},
 			fontFamily: {
 				sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],

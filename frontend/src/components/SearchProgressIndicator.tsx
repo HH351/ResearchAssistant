@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { TaskStatus } from '@/lib/api';
+import { Check, X, Loader2 } from 'lucide-react';
 
 interface SearchProgressIndicatorProps {
   status?: TaskStatus;
@@ -37,33 +38,37 @@ export default function SearchProgressIndicator({ status, className = '' }: Sear
   const stage = stageLabels[taskStatus] || taskStatus;
 
   return (
-    <div className={`bg-white border border-gray-200 rounded-lg p-4 ${className}`}>
+    <div className={`bg-dark-elevated rounded-xl border border-dark-border-subtle p-4 ${className}`}>
       {/* Status header */}
       <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {taskStatus === 'failed' ? (
-            <span className="text-red-500">❌</span>
+            <div className="w-5 h-5 rounded-full bg-red-500/20 flex items-center justify-center">
+              <X className="w-3 h-3 text-red-400" />
+            </div>
           ) : taskStatus === 'completed' ? (
-            <span className="text-green-500">✅</span>
+            <div className="w-5 h-5 rounded-full bg-emerald-500/20 flex items-center justify-center">
+              <Check className="w-3 h-3 text-emerald-400" />
+            </div>
           ) : (
-            <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-500 border-t-transparent" />
+            <Loader2 className="w-4 h-4 text-accent-blue animate-spin" />
           )}
-          <span className="font-medium text-gray-900">
+          <span className="text-sm font-medium text-zinc-200">
             {stage}{taskStatus !== 'completed' && taskStatus !== 'failed' && dots}
           </span>
         </div>
-        <span className="text-sm text-gray-500">{percent}%</span>
+        <span className="text-xs text-zinc-500 font-medium">{percent}%</span>
       </div>
 
       {/* Progress bar */}
-      <div className="w-full bg-gray-200 rounded-full h-2 mb-3">
+      <div className="w-full bg-dark-base rounded-full h-1.5 mb-3 overflow-hidden">
         <div
-          className={`h-2 rounded-full transition-all duration-300 ${
+          className={`h-1.5 rounded-full transition-all duration-500 ${
             taskStatus === 'failed'
               ? 'bg-red-500'
               : taskStatus === 'completed'
-              ? 'bg-green-500'
-              : 'bg-blue-500'
+              ? 'bg-emerald-400'
+              : 'bg-gradient-to-r from-accent-blue to-accent-purple'
           }`}
           style={{ width: `${percent}%` }}
         />
@@ -71,34 +76,32 @@ export default function SearchProgressIndicator({ status, className = '' }: Sear
 
       {/* Stage description */}
       {progress?.stage_description && (
-        <p className="text-sm text-gray-600 mb-3">{progress.stage_description}</p>
+        <p className="text-xs text-zinc-500 mb-3">{progress.stage_description}</p>
       )}
 
       {/* Per-source progress */}
       {progress?.sources && progress.sources.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs font-medium text-gray-700">数据源状态:</p>
+          <p className="text-xs font-medium text-zinc-600">数据源状态</p>
           <div className="grid grid-cols-2 gap-2">
             {progress.sources.map((source, index) => (
               <div
                 key={index}
-                className="flex items-center justify-between text-xs bg-gray-50 rounded px-2 py-1"
+                className="flex items-center justify-between text-xs bg-dark-base rounded-lg px-3 py-2 border border-dark-border-subtle"
               >
-                <span className="font-medium text-gray-700">{source.source}</span>
-                <div className="flex items-center gap-1">
+                <span className="font-medium text-zinc-300">{source.source}</span>
+                <div className="flex items-center gap-1.5">
                   {source.status === 'completed' ? (
                     <>
-                      <span className="text-green-600">✓</span>
+                      <Check className="w-3 h-3 text-emerald-400" />
                       {source.result_count !== undefined && (
-                        <span className="text-gray-500">({source.result_count})</span>
+                        <span className="text-zinc-500">({source.result_count})</span>
                       )}
                     </>
                   ) : source.status === 'failed' ? (
-                    <span className="text-red-600" title={source.error}>
-                      ✗
-                    </span>
+                    <X className="w-3 h-3 text-red-400" title={source.error} />
                   ) : (
-                    <div className="animate-spin rounded-full h-3 w-3 border border-blue-400 border-t-transparent" />
+                    <Loader2 className="w-3 h-3 text-accent-blue animate-spin" />
                   )}
                 </div>
               </div>
@@ -109,8 +112,8 @@ export default function SearchProgressIndicator({ status, className = '' }: Sear
 
       {/* Error message */}
       {taskStatus === 'failed' && status.error && (
-        <div className="mt-3 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700">
-          错误: {status.error}
+        <div className="mt-3 p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-xs text-red-400">
+          {status.error}
         </div>
       )}
     </div>

@@ -11,7 +11,7 @@ import { SearchFilters } from '@/types';
  * 组合规则:
  * 1. 关键词直接作为基础查询
  * 2. 期刊/会议: venue:"<value>"
- * 3. 作者: author:"<value>"
+ * 3. 返回数量: 返回X篇论文
  * 4. 时间范围: 直接追加用户输入 (如: 2020-2024, 近三年)
  * 5. 出版类型: type:<value>
  * 6. 引用数下限: citations:>n
@@ -34,9 +34,9 @@ export function buildSearchQuery(filters: SearchFilters): string {
     parts.push(`venue:"${filters.venue.trim()}"`);
   }
 
-  // 3. 作者
-  if (filters.author?.trim()) {
-    parts.push(`author:"${filters.author.trim()}"`);
+  // 3. 返回数量
+  if (filters.resultLimit !== undefined && filters.resultLimit > 0) {
+    parts.push(`返回${filters.resultLimit}篇论文`);
   }
 
   // 4. 时间范围 (直接追加用户输入的自然语言描述)
@@ -79,7 +79,7 @@ export function createEmptySearchFilters(): SearchFilters {
   return {
     keywords: '',
     venue: '',
-    author: '',
+    resultLimit: undefined,
     timeRange: '',
     publicationType: '',
     minCitations: undefined,

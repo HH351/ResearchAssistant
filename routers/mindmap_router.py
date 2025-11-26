@@ -205,6 +205,10 @@ async def parse_pdf_to_mindmap(
         if not task_id:
             raise Exception('Mind API did not return a task_id')
 
+        # 将 task_id 保存到 paper，支持页面刷新后恢复进度
+        paper.mindmap_task_id = task_id
+        db.commit()
+
         # 立即返回task_id，不等待完成
         return {
             'data': {
@@ -435,6 +439,8 @@ async def complete_mindmap_generation(
         logger.info(f"Arrow generation complete: created {arrows_created} arrows")
         logger.debug("=" * 80)
 
+        # 任务完成，清除 task_id
+        paper.mindmap_task_id = None
         db.commit()
 
         return {
@@ -447,9 +453,21 @@ async def complete_mindmap_generation(
 
     except HTTPException:
         db.rollback()
+        # 任务失败时也清除 task_id
+        try:
+            paper.mindmap_task_id = None
+            db.commit()
+        except:
+            pass
         raise
     except Exception as e:
         db.rollback()
+        # 任务失败时也清除 task_id
+        try:
+            paper.mindmap_task_id = None
+            db.commit()
+        except:
+            pass
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"保存思维导图失败: {str(e)}"

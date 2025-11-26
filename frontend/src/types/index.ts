@@ -22,6 +22,9 @@ export interface Paper {
   citation_count: number;
   publication_year: number | null;
   venue: string | null;
+  mindmap_task_id: string | null;  // 正在进行的思维导图生成任务ID
+  has_mindmap?: boolean;
+  mindmap_node_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -97,7 +100,7 @@ export interface Conversation {
 export interface SearchFilters {
   keywords: string;           // 关键词 (必填)
   venue?: string;             // 发表期刊/会议
-  author?: string;            // 作者
+  resultLimit?: number;       // 返回数量
   timeRange?: string;         // 时间范围 (如: 2020-2024, 近三年, 最近6个月)
   publicationType?: string;   // 出版类型 (如: journal, conference, preprint)
   minCitations?: number;      // 引用数下限

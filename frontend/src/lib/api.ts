@@ -192,6 +192,9 @@ export interface Paper {
   semantic_scholar_id?: string;
   has_pdf?: boolean;
   pdf_source_type?: 'local' | 'remote' | null;
+  has_mindmap?: boolean;
+  mindmap_node_count?: number;
+  mindmap_task_id?: string | null;  // 正在进行的思维导图生成任务ID
   created_at: string;
   updated_at: string;
 }
@@ -292,6 +295,8 @@ export interface IdeaTaskStatus {
 const normalizePaper = (paper: Paper): Paper => ({
   ...paper,
   effective_pdf_url: resolveApiAssetUrl(paper.effective_pdf_url),
+  has_mindmap: paper.has_mindmap,
+  mindmap_node_count: paper.mindmap_node_count,
 });
 
 // 认证API

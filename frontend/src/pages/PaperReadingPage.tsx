@@ -229,11 +229,17 @@ export default function PaperReadingPage() {
   const [paper, setPaper] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
+  // PDF loading progress
+  const [pdfLoadingProgress, setPdfLoadingProgress] = useState(0);
+  const [pdfLoadingStatus, setPdfLoadingStatus] = useState<string>('正在加载PDF...');
+  const [pdfProxyFallbackUsed, setPdfProxyFallbackUsed] = useState(false);
+
   // PDF state
   const [numPages, setNumPages] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.0);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [pdfSourceType, setPdfSourceType] = useState<'local' | 'remote' | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -244,7 +250,7 @@ export default function PaperReadingPage() {
   const PAGE_BUFFER = 3; // Render 3 pages before and after current page
   const [visiblePageRange, setVisiblePageRange] = useState<{ start: number; end: number }>({ start: 1, end: 1 });
 
-  // Fetch PDF as base64 JSON to avoid IDM interception (inspired by ParseAgent)
+  // Fetch PDF: direct download for online sources, proxied JSON (base64) for local storage
   useEffect(() => {
     let cancelled = false;
     let blobUrl: string | null = null;
@@ -257,32 +263,108 @@ export default function PaperReadingPage() {
         return;
       }
 
+      const isAbsoluteHttpUrl = /^https?:/i.test(pdfUrl);
+      const isDirectDownload = pdfSourceType === 'remote' && isAbsoluteHttpUrl;
       setPdfLoading(true);
       setPdfError(null);
+      setPdfLoadingProgress(0);
+      setPdfLoadingStatus('正在连接PDF源...');
 
       try {
-        // Fetch JSON response { data: base64 }
-        // IDM sees application/json, not PDF - won't intercept
-        const response = await fetch(pdfUrl, {
+        // Fetch with streaming to track real progress
+        const fetchOptions: RequestInit = {
           cache: 'no-store',
-          credentials: 'include',
-          headers: {
+        };
+
+        if (!isDirectDownload) {
+          fetchOptions.credentials = 'include';
+          fetchOptions.headers = {
             'X-Requested-With': 'XMLHttpRequest'
-          }
-        });
+          };
+        }
+
+        const response = await fetch(pdfUrl, fetchOptions);
 
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
 
-        const json = await response.json();
+        // Get total size from Content-Length header
+        const contentLength = response.headers.get('Content-Length');
+        const totalSize = contentLength ? parseInt(contentLength, 10) : 0;
+
+        if (!response.body) {
+          throw new Error('Response body is null');
+        }
+
+        setPdfLoadingStatus('正在下载PDF数据...');
+        setPdfLoadingProgress(5);
+
+        // Read the stream with progress tracking
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let receivedLength = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (cancelled) return;
+
+          chunks.push(value);
+          receivedLength += value.length;
+
+          // Update progress based on actual bytes received
+          if (totalSize > 0) {
+            // Have Content-Length: show real percentage
+            const progress = Math.min(Math.round((receivedLength / totalSize) * 90), 90);
+            setPdfLoadingProgress(progress);
+            const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
+            const totalMB = (totalSize / 1024 / 1024).toFixed(1);
+            setPdfLoadingStatus(`正在下载... ${sizeMB}MB / ${totalMB}MB`);
+          } else {
+            // No Content-Length: show downloaded size
+            const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
+            setPdfLoadingStatus(`正在下载... 已接收 ${sizeMB}MB`);
+            // Estimate progress based on typical PDF sizes (assume ~5MB average)
+            const estimatedProgress = Math.min(Math.round((receivedLength / (5 * 1024 * 1024)) * 70), 70);
+            setPdfLoadingProgress(Math.max(10, estimatedProgress));
+          }
+        }
+
+        if (cancelled) return;
+
+        setPdfLoadingStatus('正在处理PDF数据...');
+        setPdfLoadingProgress(92);
+
+        // Combine chunks into single array
+        const allChunks = new Uint8Array(receivedLength);
+        let position = 0;
+        for (const chunk of chunks) {
+          allChunks.set(chunk, position);
+          position += chunk.length;
+        }
+
+        if (isDirectDownload) {
+          const blob = new Blob([allChunks.buffer], { type: 'application/pdf' });
+          blobUrl = URL.createObjectURL(blob);
+          setPdfBlobUrl(blobUrl);
+          setPdfError(null);
+          setPdfLoadingStatus('正在解析PDF...');
+          setPdfLoadingProgress(50);
+          return;
+        }
+
+        // Parse JSON from proxied response data
+        const text = new TextDecoder().decode(allChunks);
+        const json = JSON.parse(text);
         const base64Data = String(json?.data || '');
 
         if (!base64Data) {
           throw new Error('No PDF data in response');
         }
 
-        if (cancelled) return;
+        setPdfLoadingStatus('正在解码PDF...');
+        setPdfLoadingProgress(95);
 
         // Decode base64 in browser (IDM can't see this)
         const binaryString = atob(base64Data);
@@ -296,9 +378,21 @@ export default function PaperReadingPage() {
         blobUrl = URL.createObjectURL(blob);
         setPdfBlobUrl(blobUrl);
         setPdfError(null);
+        // 下载完成，进入 PDF 解析阶段（50-100%）
+        setPdfLoadingStatus('正在解析PDF...');
+        setPdfLoadingProgress(50);
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to load PDF:', error);
+          // If direct download fails due to CORS, fall back to proxy endpoint once
+          const isCorsFailure = isDirectDownload && !pdfProxyFallbackUsed;
+          if (isCorsFailure && id) {
+            setPdfLoadingStatus('连接受限，切换代理加载...');
+            setPdfProxyFallbackUsed(true);
+            setPdfUrl(`${API_BASE_URL}/papers/${id}/pdf`);
+            setPdfSourceType('local');
+            return;
+          }
           setPdfError(error instanceof Error ? error.message : '加载PDF失败');
         }
       } finally {
@@ -316,7 +410,7 @@ export default function PaperReadingPage() {
         URL.revokeObjectURL(blobUrl);
       }
     };
-  }, [pdfUrl]);
+  }, [pdfUrl, pdfSourceType, id, pdfProxyFallbackUsed]);
 
   // Memoize PDF source to prevent unnecessary reloads
   const pdfSource = useMemo(() => {
@@ -324,12 +418,27 @@ export default function PaperReadingPage() {
     return { url: pdfBlobUrl };
   }, [pdfBlobUrl]);
 
+  // PDF document load progress handler (50-100% range)
+  const onDocumentLoadProgress = ({ loaded, total }: { loaded: number; total: number }) => {
+    if (total > 0) {
+      // Map to 50-100% range
+      const progress = 50 + Math.round((loaded / total) * 50);
+      setPdfLoadingProgress(Math.min(progress, 99));
+      const loadedMB = (loaded / 1024 / 1024).toFixed(1);
+      const totalMB = (total / 1024 / 1024).toFixed(1);
+      setPdfLoadingStatus(`正在解析PDF... ${loadedMB}MB / ${totalMB}MB`);
+    }
+  };
+
   // PDF document load success handler
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
     // Initialize visible range to first page + buffer for smoother initial experience
     const initialEnd = Math.min(numPages, 1 + PAGE_BUFFER);
     setVisiblePageRange({ start: 1, end: initialEnd });
+    // PDF 完全加载成功
+    setPdfLoadingProgress(100);
+    setPdfLoadingStatus('加载完成');
   };
 
   // Zoom functions
@@ -738,7 +847,12 @@ export default function PaperReadingPage() {
 
   const fitMindmapToView = useCallback(
     (delay = 0) => {
-      if (!reactFlowInstance || nodes.length === 0) {
+      if (!reactFlowInstance) {
+        return;
+      }
+
+      const nodeCount = reactFlowInstance.getNodes().length;
+      if (nodeCount === 0) {
         return;
       }
 
@@ -762,13 +876,8 @@ export default function PaperReadingPage() {
         requestAnimationFrame(performFit);
       }
     },
-    [nodes, reactFlowInstance, setZoom]
+    [reactFlowInstance, setZoom]
   );
-
-  // Keep React Flow view fitted to current nodes for cleaner layout
-  useEffect(() => {
-    fitMindmapToView();
-  }, [nodes, fitMindmapToView]);
 
   // Re-fit view when chat or mindmap panel is collapsed/expanded
   useEffect(() => {
@@ -852,6 +961,8 @@ export default function PaperReadingPage() {
       const paper = await paperAPI.get(id);
       setPaper(paper);
       setPdfUrl(paper.effective_pdf_url || null);
+      setPdfSourceType(paper.pdf_source_type || null);
+      setPdfProxyFallbackUsed(false);
     } catch (error) {
       console.error('Error loading paper:', error);
     } finally {
@@ -1435,7 +1546,7 @@ export default function PaperReadingPage() {
       <div className="h-screen bg-dark-base flex items-center justify-center">
         <div className="flex items-center gap-3">
           <Loader2 className="w-5 h-5 text-accent-blue animate-spin" />
-          <span className="text-sm text-zinc-500">Loading...</span>
+          <span className="text-sm text-zinc-500">加载中...</span>
         </div>
       </div>
     );
@@ -1445,7 +1556,7 @@ export default function PaperReadingPage() {
     return (
       <div className="h-screen bg-dark-base flex items-center justify-center">
         <div className="text-center">
-          <p className="text-sm text-zinc-400">Paper not found</p>
+          <p className="text-sm text-zinc-400">未找到论文</p>
           <button
             onClick={() => navigate(-1)}
             className="mt-4 px-4 py-2 bg-dark-elevated hover:bg-dark-hover text-zinc-300 rounded-lg text-sm transition-colors"
@@ -1479,13 +1590,13 @@ export default function PaperReadingPage() {
           {hasCoordinates && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              <span className="text-xs text-emerald-400 font-medium">Linked</span>
+              <span className="text-xs text-emerald-400 font-medium">已关联</span>
             </div>
           )}
           {mindmapData.some(n => n.tags && n.tags.length > 0) && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-accent-purple/10 border border-accent-purple/20 rounded-lg">
               <div className="w-1.5 h-1.5 rounded-full bg-accent-purple" />
-              <span className="text-xs text-purple-400 font-medium">LLM Enhanced</span>
+              <span className="text-xs text-purple-400 font-medium">LLM增强</span>
             </div>
           )}
         </div>
@@ -1542,9 +1653,20 @@ export default function PaperReadingPage() {
             {pdfUrl ? (
               pdfLoading ? (
                 <div className="flex-1 flex items-center justify-center">
-                  <div className="flex items-center gap-3">
-                    <Loader2 className="w-4 h-4 text-accent-blue animate-spin" />
-                    <span className="text-xs text-zinc-500">Loading PDF...</span>
+                  <div className="flex flex-col items-center gap-4 w-72">
+                    <Loader2 className="w-6 h-6 text-accent-blue animate-spin" />
+                    <div className="w-full">
+                      <div className="flex justify-between text-xs text-zinc-500 mb-2">
+                        <span>{pdfLoadingStatus}</span>
+                        <span>{pdfLoadingProgress}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-dark-base rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-accent-blue rounded-full transition-all duration-300 ease-out"
+                          style={{ width: `${pdfLoadingProgress}%` }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               ) : pdfError ? (
@@ -1554,9 +1676,28 @@ export default function PaperReadingPage() {
               ) : pdfSource ? (
                 <Document
                   file={pdfSource}
+                  onLoadProgress={onDocumentLoadProgress}
                   onLoadSuccess={onDocumentLoadSuccess}
-                  loading={<div className="flex items-center gap-2"><Loader2 className="w-4 h-4 text-accent-blue animate-spin" /><span className="text-xs text-zinc-500">Rendering PDF...</span></div>}
-                  error={<div className="text-sm text-red-400">Failed to render PDF</div>}
+                  loading={
+                    <div className="flex-1 flex items-center justify-center min-h-[400px]">
+                      <div className="flex flex-col items-center gap-4 w-72">
+                        <Loader2 className="w-6 h-6 text-accent-blue animate-spin" />
+                        <div className="w-full">
+                          <div className="flex justify-between text-xs text-zinc-500 mb-2">
+                            <span>{pdfLoadingStatus}</span>
+                            <span>{pdfLoadingProgress}%</span>
+                          </div>
+                          <div className="w-full h-2 bg-dark-base rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-accent-blue rounded-full transition-all duration-300 ease-out"
+                              style={{ width: `${pdfLoadingProgress}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                  error={<div className="text-sm text-red-400">PDF渲染失败</div>}
                 >
                   <div className="space-y-4">
                     {numPages && Array.from({ length: numPages }, (_, index) => index + 1).map((pageNum) => {
@@ -1629,7 +1770,7 @@ export default function PaperReadingPage() {
                               style={{ height: `${1100 * scale}px` }}
                             >
                               <div className="text-zinc-600 text-sm">
-                                Page {pageNum}
+                                第 {pageNum} 页
                               </div>
                             </div>
                           )}
@@ -1664,12 +1805,12 @@ export default function PaperReadingPage() {
             <div className="absolute top-0 left-0 right-0 bg-dark-surface border-b border-dark-border-subtle px-4 py-2 flex items-center justify-between z-10">
               <div className="flex items-center gap-2">
                 <div className="w-1.5 h-1.5 rounded-full bg-accent-purple" />
-                <h3 className="text-xs font-semibold text-zinc-300">Paper Mindmap</h3>
+                <h3 className="text-xs font-semibold text-zinc-300">论文思维导图</h3>
               </div>
               <button
                 onClick={() => setMindmapCollapsed(!mindmapCollapsed)}
                 className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors"
-                title={mindmapCollapsed ? 'Expand Mindmap' : 'Collapse Mindmap'}
+                title={mindmapCollapsed ? '展开思维导图' : '折叠思维导图'}
               >
                 {mindmapCollapsed ? (
                   <ChevronDown className="w-4 h-4 text-zinc-500" />
@@ -1743,7 +1884,7 @@ export default function PaperReadingPage() {
               {/* Summary nodes display */}
               {summaries.length > 0 && selectedNode && (
                 <div className="absolute bottom-4 left-4 right-4 bg-accent-purple/10 border border-accent-purple/30 rounded-xl p-3 max-h-32 overflow-y-auto backdrop-blur-sm">
-                  <div className="text-xs font-semibold text-purple-400 mb-1">Related Summaries</div>
+                  <div className="text-xs font-semibold text-purple-400 mb-1">相关摘要</div>
                   {summaries
                     .filter(s => s.child_node_ids.includes(selectedNode.node_id || selectedNode.id))
                     .map((summary, idx) => (
@@ -1770,20 +1911,20 @@ export default function PaperReadingPage() {
               <div className="px-3 py-2 border-b border-dark-border-subtle">
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-medium text-zinc-400 ${sessionsCollapsed ? 'hidden' : ''}`}>
-                    Session History
+                    会话历史
                   </span>
                   <div className={`flex items-center ${sessionsCollapsed ? 'w-full justify-center' : 'gap-1'}`}>
                     <button
                       onClick={createNewSession}
                       className={`w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'}`}
-                      title="New Session"
+                      title="新建会话"
                     >
                       <Plus className="w-4 h-4 text-zinc-500" />
                     </button>
                     <button
                       onClick={() => setSessionsCollapsed(!sessionsCollapsed)}
                       className="w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover flex items-center justify-center transition-colors"
-                      title={sessionsCollapsed ? 'Expand Sessions' : 'Collapse Sessions'}
+                      title={sessionsCollapsed ? '展开会话' : '折叠会话'}
                     >
                       {sessionsCollapsed ? (
                         <PanelLeftOpen className="w-4 h-4 text-zinc-500" />
@@ -1803,7 +1944,7 @@ export default function PaperReadingPage() {
                   </div>
                 ) : !Array.isArray(sessions) || sessions.length === 0 ? (
                   <div className="p-4 text-center text-xs text-zinc-600">
-                    No sessions yet
+                    暂无会话
                   </div>
                 ) : (
                   <div className="space-y-1 p-2">
@@ -1849,7 +1990,7 @@ export default function PaperReadingPage() {
                                   handleRenameStart(session);
                                 }}
                                 className="p-1 hover:bg-dark-elevated rounded-lg"
-                                title="Rename Session"
+                                title="重命名会话"
                               >
                                 <Pencil className="w-3 h-3 text-zinc-500" />
                               </button>
@@ -1859,7 +2000,7 @@ export default function PaperReadingPage() {
                                   deleteSession(session.id);
                                 }}
                                 className="p-1 hover:bg-red-500/10 rounded-lg"
-                                title="Delete Session"
+                                title="删除会话"
                               >
                                 <Trash2 className="w-3 h-3 text-red-400" />
                               </button>
@@ -1890,7 +2031,7 @@ export default function PaperReadingPage() {
                         }`}
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Q&A</span>
+                        <span>问答</span>
                       </button>
                       <button
                         onClick={() => setChatMode('idea')}
@@ -1901,7 +2042,7 @@ export default function PaperReadingPage() {
                         }`}
                       >
                         <Lightbulb className="w-3.5 h-3.5" />
-                        <span>Generate Idea</span>
+                        <span>生成想法</span>
                       </button>
                     </div>
 
@@ -1926,7 +2067,7 @@ export default function PaperReadingPage() {
                     <button
                       onClick={() => setChatCollapsed(!chatCollapsed)}
                       className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors"
-                      title={chatCollapsed ? 'Expand Chat' : 'Collapse Chat'}
+                      title={chatCollapsed ? '展开对话' : '折叠对话'}
                     >
                       {chatCollapsed ? (
                         <ChevronUp className="w-4 h-4 text-zinc-500" />
@@ -1949,8 +2090,8 @@ export default function PaperReadingPage() {
                   <div className="h-full flex items-center justify-center">
                     <p className="text-xs text-zinc-600">
                       {chatMode === 'qa'
-                        ? (selectedNode ? 'Ask about this section' : 'Ask about the whole paper')
-                        : (selectedNode ? 'Generate ideas based on this node' : 'Collaborate with AI to generate ideas')}
+                        ? (selectedNode ? '询问此章节内容' : '询问整篇论文')
+                        : (selectedNode ? '基于此节点生成想法' : '与AI协作生成想法')}
                     </p>
                   </div>
                 ) : (
@@ -2018,8 +2159,8 @@ export default function PaperReadingPage() {
                     onChange={(e) => setQuestion(e.target.value)}
                     placeholder={
                       chatMode === 'qa'
-                        ? (selectedNode ? "Ask about this section..." : "Ask about the whole paper...")
-                        : (selectedNode ? "Generate ideas based on this concept..." : "Generate innovative ideas...")
+                        ? (selectedNode ? "询问此章节内容..." : "询问整篇论文...")
+                        : (selectedNode ? "基于此概念生成想法..." : "生成创新想法...")
                     }
                     className="flex-1 px-4 py-2.5 bg-dark-elevated border border-dark-border-subtle rounded-xl text-sm text-zinc-200 placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 focus:border-accent-blue/50 transition-all duration-200"
                   />
@@ -2032,7 +2173,7 @@ export default function PaperReadingPage() {
                         : 'bg-accent-purple hover:bg-accent-purple/90'
                     }`}
                   >
-                    {chatLoading ? 'Thinking...' : (chatMode === 'qa' ? 'Send' : 'Generate')}
+                    {chatLoading ? '思考中...' : (chatMode === 'qa' ? '发送' : '生成')}
                     {getCost(chatMode === 'qa' ? 'chat' : 'idea_generate') && (
                       <PhotonBadge cost={getCost(chatMode === 'qa' ? 'chat' : 'idea_generate')!} />
                     )}

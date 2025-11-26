@@ -13,6 +13,7 @@ interface FileUploadModalProps {
 export default function FileUploadModal({ isOpen, onClose, workspaceId, onUploadComplete, onError }: FileUploadModalProps) {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
@@ -24,10 +25,17 @@ export default function FileUploadModal({ isOpen, onClose, workspaceId, onUpload
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    setIsDragging(false);
     const files = Array.from(e.dataTransfer.files || []);
     setSelectedFiles(files);
   };
@@ -73,29 +81,40 @@ export default function FileUploadModal({ isOpen, onClose, workspaceId, onUpload
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg w-full max-w-xl mx-4 border border-neutral-200">
-        <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between">
-          <h2 className="text-body font-semibold text-neutral-900">上传PDF论文</h2>
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="bg-dark-surface rounded-2xl w-full max-w-lg mx-4 border border-dark-border-subtle shadow-dark-xl overflow-hidden">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-dark-border-subtle flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-zinc-100">上传PDF论文</h2>
           <button
             onClick={onClose}
-            className="text-neutral-500 hover:text-neutral-700 transition-colors"
+            className="p-1.5 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
             disabled={isUploading}
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
+        {/* Content */}
         <div className="p-6">
           <div
-            className="border-2 border-dashed border-neutral-300 rounded-lg p-8 text-center hover:border-primary-400 transition-colors cursor-pointer"
+            className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all duration-300 ${
+              isDragging
+                ? 'border-accent-blue bg-accent-blue/5'
+                : 'border-dark-border-default hover:border-dark-border-accent bg-dark-base'
+            }`}
             onClick={() => fileInputRef.current?.click()}
             onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
             onDrop={handleDrop}
           >
-            <Upload className="w-10 h-10 text-neutral-400 mx-auto mb-4" />
-            <h3 className="text-body font-semibold text-neutral-900 mb-2">拖拽PDF文件到此处</h3>
-            <p className="text-small text-neutral-600 mb-4">或点击选择文件</p>
+            <div className={`w-12 h-12 rounded-xl mx-auto mb-4 flex items-center justify-center transition-colors ${
+              isDragging ? 'bg-accent-blue/20' : 'bg-dark-elevated'
+            }`}>
+              <Upload className={`w-5 h-5 transition-colors ${isDragging ? 'text-accent-blue' : 'text-zinc-500'}`} />
+            </div>
+            <h3 className="text-sm font-medium text-zinc-200 mb-1">拖拽PDF文件到此处</h3>
+            <p className="text-xs text-zinc-600 mb-4">或点击选择文件</p>
             <input
               ref={fileInputRef}
               type="file"
@@ -104,27 +123,40 @@ export default function FileUploadModal({ isOpen, onClose, workspaceId, onUpload
               onChange={handleFileSelect}
               className="hidden"
             />
-            <span className="px-4 py-2 bg-primary-500 text-white rounded-md text-small font-medium">
+            <span className="inline-block px-4 py-2 bg-accent-blue text-white rounded-lg text-xs font-medium hover:bg-blue-600 transition-colors">
               选择文件
             </span>
           </div>
 
+          {/* Selected files list */}
           {selectedFiles.length > 0 && (
-            <div className="mt-4 max-h-64 overflow-y-auto">
-              <h4 className="text-caption font-medium text-neutral-700 mb-3">已选择的文件 ({selectedFiles.length})</h4>
-              <div className="space-y-2">
+            <div className="mt-5">
+              <h4 className="text-xs font-medium text-zinc-500 mb-3">
+                已选择 {selectedFiles.length} 个文件
+              </h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
                 {selectedFiles.map((file, index) => (
-                  <div key={index} className="flex items-center justify-between bg-neutral-50 rounded-lg p-3">
-                    <div className="flex items-center space-x-3">
-                      <FileText className="w-4 h-4 text-neutral-600" />
-                      <span className="text-caption text-neutral-700">{file.name}</span>
-                      <span className="text-xs text-neutral-500">{formatFileSize(file.size)}</span>
+                  <div
+                    key={index}
+                    className="flex items-center justify-between bg-dark-elevated rounded-lg p-3 border border-dark-border-subtle group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-accent-blue/10 flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4 text-accent-blue" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-zinc-200 truncate">{file.name}</p>
+                        <p className="text-xs text-zinc-600">{formatFileSize(file.size)}</p>
+                      </div>
                     </div>
                     <button
-                      onClick={() => removeFile(index)}
-                      className="text-neutral-500 hover:text-red-500 transition-colors"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeFile(index);
+                      }}
+                      className="p-1.5 text-zinc-600 hover:text-red-400 hover:bg-red-500/10 rounded-lg opacity-0 group-hover:opacity-100 transition-all duration-200"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
@@ -133,15 +165,23 @@ export default function FileUploadModal({ isOpen, onClose, workspaceId, onUpload
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-neutral-200 flex items-center justify-between">
-          <p className="text-caption text-neutral-500">PDF格式，最大50MB</p>
-          <div className="flex items-center space-x-3">
-            {isUploading && <Loader2 className="w-4 h-4 text-neutral-400 animate-spin" />}
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-dark-border-subtle flex items-center justify-between bg-dark-base/50">
+          <p className="text-xs text-zinc-600">PDF格式，最大50MB</p>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onClose}
+              disabled={isUploading}
+              className="px-4 py-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors"
+            >
+              取消
+            </button>
             <button
               onClick={handleUpload}
               disabled={selectedFiles.length === 0 || isUploading}
-              className="px-5 py-2 bg-primary-500 text-white rounded-md text-small font-medium hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="px-5 py-2 bg-accent-blue text-white rounded-lg text-xs font-medium hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all duration-200"
             >
+              {isUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {isUploading ? '上传中...' : `上传 (${selectedFiles.length})`}
             </button>
           </div>

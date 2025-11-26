@@ -203,7 +203,7 @@ export const CustomNode = ({ data, selected }: NodeProps) => {
       )}
 
       <div style={titleStyle} title={data.title}>
-        {truncatedTitle || 'Untitled Node'}
+        {truncatedTitle || '未命名节点'}
       </div>
 
       {summaryText && (
