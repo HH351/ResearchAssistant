@@ -149,6 +149,7 @@ async def get_task_status(
 
         # 从Idea API获取最新状态
         status_response = await idea_service.get_task_status(task_id)
+        logger.info(f"Idea API status response for {task_id}: status={status_response.get('status')}, progress={status_response.get('current_progress')[:100] if status_response.get('current_progress') else None}")
 
         # 更新本地任务记录
         local_task.status = status_response.get('status', local_task.status)

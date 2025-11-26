@@ -38,7 +38,7 @@ class OpenAIModel(BaseModel):
             timeout: Timeout in seconds for API calls
         """
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY")
-        self.base_url = os.environ.get("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
+        self.base_url = os.environ.get("OPENAI_API_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
         if not self.api_key:
             logger.warning("OpenAI API key not provided. Please set OPENAI_API_KEY environment variable.")
             

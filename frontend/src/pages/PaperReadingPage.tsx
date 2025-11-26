@@ -1507,12 +1507,14 @@ export default function PaperReadingPage() {
 
     try {
       const status = await ideaAPI.getTaskStatus(ideaTaskId);
-      console.log('[Idea Polling] API Response:', JSON.stringify(status, null, 2));
-      setIdeaTaskStatus(status);
+      const normalizedStatus = normalizeIdeaStatus(status.status);
+      const normalized = { ...status, status: normalizedStatus };
+      console.log('[Idea Polling] API Response:', JSON.stringify(normalized, null, 2));
+      setIdeaTaskStatus(normalized);
 
       // Accumulate progress history (deduplicate by status+message)
-      const progressMsg = status.current_progress || `状态: ${status.status}`;
-      const progressKey = `${status.status}|${progressMsg}`;
+      const progressMsg = status.current_progress || `状态: ${normalizedStatus}`;
+      const progressKey = `${normalizedStatus}|${progressMsg}`;
       if (progressKey !== ideaProgressKeyRef.current) {
         ideaProgressKeyRef.current = progressKey;
         console.log('[Idea Polling] Adding new progress:', progressMsg);
@@ -1520,7 +1522,7 @@ export default function PaperReadingPage() {
           ...prev,
           {
             timestamp: Date.now(),
-            status: status.status,
+            status: normalizedStatus,
             progress: progressMsg,
             ideas: status.current_ideas
           }
@@ -1537,22 +1539,22 @@ export default function PaperReadingPage() {
       }
 
       // Stop polling if completed or failed
-      if (status.status === 'completed' || status.status === 'failed') {
+      if (normalizedStatus === 'completed' || normalizedStatus === 'failed') {
         setIdeaPolling(false);
         setAwaitingFeedback(false);
         ideaPollingActiveRef.current = false;
         // Add final status to history
         setIdeaProgressHistory(prev => [...prev, {
           timestamp: Date.now(),
-          status: status.status,
-          progress: status.status === 'completed' ? '✅ 想法生成完成' : `❌ ${status.message || '生成失败'}`,
+          status: normalizedStatus,
+          progress: normalizedStatus === 'completed' ? '✅ 想法生成完成' : `❌ ${status.message || '生成失败'}`,
           ideas: status.current_ideas
         }]);
         return;
       }
 
       // Pause polling and show feedback UI if awaiting_feedback
-      if (status.status === 'awaiting_feedback') {
+      if (normalizedStatus === 'awaiting_feedback') {
         console.log('[Idea Polling] Status is awaiting_feedback! Pausing polling and showing feedback UI');
         console.log('[Idea Polling] Current ideas:', status.current_ideas?.slice(0, 200));
         setIdeaPolling(false);
@@ -1663,6 +1665,43 @@ export default function PaperReadingPage() {
       default: return '📊';
     }
   };
+
+  // Normalize idea task status from backend/external service
+  const normalizeIdeaStatus = (raw?: string): 'pending' | 'running' | 'awaiting_feedback' | 'completed' | 'failed' => {
+    if (!raw) return 'running';
+    const lower = raw.toLowerCase();
+    if ((lower.includes('await') || lower.includes('waiting')) && lower.includes('feedback')) return 'awaiting_feedback';
+    if (lower.includes('pending')) return 'pending';
+    if (lower.includes('complete')) return 'completed';
+    if (lower.includes('fail') || lower.includes('error')) return 'failed';
+    return 'running';
+  };
+
+  // Keep awaitingFeedback in sync with ideaTaskStatus changes (including on reload)
+  useEffect(() => {
+    const status = normalizeIdeaStatus(ideaTaskStatus?.status);
+    if (status === 'awaiting_feedback') {
+      setAwaitingFeedback(true);
+      setIdeaPolling(false);
+      ideaPollingActiveRef.current = false;
+      // Ensure we have a visible history entry for feedback step
+      const progressMsg = ideaTaskStatus?.current_progress || '💬 请提供您的反馈意见';
+      const progressKey = `${status}|${progressMsg}`;
+      if (progressKey !== ideaProgressKeyRef.current) {
+        ideaProgressKeyRef.current = progressKey;
+        setIdeaProgressHistory(prev => [
+          ...prev,
+          {
+            timestamp: Date.now(),
+            status,
+            progress: progressMsg,
+            ideas: ideaTaskStatus?.current_ideas
+          }
+        ]);
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ideaTaskStatus?.status]);
 
   // Handle summary generation with SSE streaming
   const handleSummarize = async (style: 'blog' | 'beginner' | 'professional') => {

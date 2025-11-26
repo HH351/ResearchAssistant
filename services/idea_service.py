@@ -94,7 +94,7 @@ class IdeaService(AIServiceClient):
         try:
             response = await self.request(
                 method="GET",
-                endpoint=f"/api/v1/ideas/tasks/{task_id}"
+                endpoint=f"/api/v1/tasks/{task_id}"
             )
 
             status = response.get("status")
@@ -134,8 +134,9 @@ class IdeaService(AIServiceClient):
         try:
             response = await self.request(
                 method="POST",
-                endpoint=f"/api/v1/ideas/tasks/{task_id}/feedback",
+                endpoint=f"/api/v1/tasks/{task_id}/feedback",
                 json={
+                    "task_id": task_id,
                     "feedback": feedback
                 }
             )

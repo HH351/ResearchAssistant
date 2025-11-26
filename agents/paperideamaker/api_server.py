@@ -60,7 +60,7 @@ def parse_arguments():
     task_group.add_argument(
         "--config",
         type=str,
-        default='/data/zkl/InternAgent/config/idea_generator_config.yaml',
+        default='config/idea_generator_config.yaml',
         help="Path to configuration file"
     )
     
@@ -136,7 +136,7 @@ class TaskConfig(BaseModel):
     domain: Optional[str] = Field(None, description="研究领域(工作区的title)")
     background: Optional[str] = Field("", description="背景知识(当前文章的摘要/当前工作区多篇文章的摘要)")
     constraints: Optional[List[str]] = Field([], description="约束条件(用户输入：偏理论/偏实验/偏应用等)")
-    config_path: str = Field("/data/zkl/InternAgent/config/idea_generator_config.yaml", description="配置文件路径")
+    config_path: str = Field("config/idea_generator_config.yaml", description="配置文件路径")
     output_dir: Optional[str] = Field(None, description="输出目录")
     created_at: datetime = Field(default_factory=datetime.now)
 
@@ -446,30 +446,36 @@ async def get_task_status(task_id: str):
         "current_progress": status.get('current_progress', ''),
     }
 
-    # 将 current_progress 字段替换为日志中的最新执行日志(放到 process 字段),并移除 current_progress 字段
+    # 将 current_progress 字段替换为日志中的最新执行日志
     # 使用正则表达式过滤,只提取 Agent 活动的关键信息
     try:
         import re
         log_path = Path(os.getcwd()) / "InternAgent" / "logs" / "tasks" / f"{task_id}.log"
         latest_log_line = None
-        
+
         # 正则模式:匹配包含 "Agent:" 的日志行
-        agent_pattern = re.compile(r'\b[\w\s]+Agent: [^\n]+')
-        
+        agent_pattern = re.compile(r'([\w\s]+Agent: [^\n]+)')
+
         if log_path.exists():
             with open(log_path, 'r', encoding='utf-8', errors='ignore') as lf:
                 lines = lf.readlines()
                 for line in reversed(lines):
                     matches = re.findall(agent_pattern, line.strip())
                     if matches:
-                        # 只提取 Agent 消息部分
-                        latest_log_line = matches[0]
-                        latest_log_line = ' '.join(latest_log_line.split()[:-1])
+                        # 提取完整的 Agent 消息部分 (不再移除最后一个词)
+                        latest_log_line = matches[0].strip()
                         break
-        
-        response['current_progress'] = latest_log_line or "No recent agent activity"
+
+        if latest_log_line:
+            response['current_progress'] = latest_log_line
+        # 如果没找到日志,保留原始 current_progress
+        elif not response.get('current_progress'):
+            response['current_progress'] = "No recent agent activity"
+
+        logger.debug(f"Task {task_id} progress from log: {response['current_progress'][:100] if response.get('current_progress') else 'None'}")
     except Exception as e:
-        response['current_progress'] = f"Failed to read log: {e}"
+        logger.warning(f"Failed to read task log for {task_id}: {e}")
+        # 保留原始 current_progress,不覆盖为错误信息
 
     # 如果任务等待反馈,包含当前想法
     if status.get('status') == 'awaiting_feedback' and task_id in task_results:
