@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX } from 'lucide-react';
+import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
@@ -15,12 +15,12 @@ export default function WorkspaceDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { getCost } = usePaymentConfig();
-  
+
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
   const [paperStates, setPaperStates] = useState<Record<string, 'idle' | 'parsing' | 'ready' | 'error'>>({});
   const [paperProgress, setPaperProgress] = useState<Record<string, number>>({});
-  
+
   // Search state
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [lastSearchQuery, setLastSearchQuery] = useState('');
@@ -32,6 +32,9 @@ export default function WorkspaceDetailPage() {
   const [taskStatus, setTaskStatus] = useState<TaskStatus | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+
+  // Mobile: collapsed saved papers panel
+  const [isSavedPapersExpanded, setIsSavedPapersExpanded] = useState(false);
 
   useEffect(() => {
     if (id && user) {
@@ -54,12 +57,11 @@ export default function WorkspaceDetailPage() {
     try {
       const result = await paperAPI.listByWorkspace(id!);
       const data = result.data || [];
-      // 按创建时间降序排序
-      const sortedData = data.sort((a, b) => 
+      const sortedData = data.sort((a, b) =>
         new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
       setPapers(sortedData);
-      
+
       if (sortedData.length > 0) {
         await checkMindmapStatus(sortedData);
       }
@@ -72,11 +74,11 @@ export default function WorkspaceDetailPage() {
 
   const checkMindmapStatus = async (papersList: Paper[]) => {
     const states: Record<string, 'idle' | 'parsing' | 'ready' | 'error'> = {};
-    
+
     for (const paper of papersList) {
       try {
         const nodes = await mindmapAPI.getNodes(paper.id);
-        
+
         if (nodes && nodes.length > 0) {
           states[paper.id] = 'ready';
         } else {
@@ -86,7 +88,7 @@ export default function WorkspaceDetailPage() {
         states[paper.id] = 'idle';
       }
     }
-    
+
     setPaperStates(states);
   };
 
@@ -100,32 +102,26 @@ export default function WorkspaceDetailPage() {
     setLastSearchQuery(queryToSearch);
 
     try {
-      // 创建异步搜索任务，获取task_id
       const createResponse = await searchAPI.createTask(queryToSearch, 10, id);
       const taskId = createResponse.task_id;
 
       console.log(`搜索任务已创建: ${taskId}`);
 
-      // 开始轮询任务进度
-      const pollInterval = 1000; // 1秒轮询一次
-      const maxPolls = 120; // 最多轮询2分钟 (1s * 120 = 120s)
+      const pollInterval = 1000;
+      const maxPolls = 120;
       let pollCount = 0;
 
       const pollProgress = async (): Promise<void> => {
         try {
           pollCount++;
 
-          // 查询任务状态和进度
           const status = await searchAPI.getTaskStatus(taskId);
 
           console.log(`任务进度: ${status.status} - ${status.progress?.overall_percent || 0}%`);
 
-          // 更新真实的后端进度到UI
           setTaskStatus(status);
 
-          // 检查任务是否完成
           if (status.status === 'completed') {
-            // 任务完成，提取结果
             if (status.results?.results) {
               const papers = status.results.results;
               setSearchResults(papers);
@@ -137,12 +133,10 @@ export default function WorkspaceDetailPage() {
               setTotalSearchResults(0);
             }
 
-            // 延迟重置searching状态，以便用户能看到完成状态
             setTimeout(() => setSearching(false), 1000);
             return;
           }
 
-          // 检查任务是否失败
           if (status.status === 'failed') {
             const errorMsg = status.error || '搜索失败，请重试';
             console.error('搜索任务失败:', errorMsg);
@@ -153,7 +147,6 @@ export default function WorkspaceDetailPage() {
             return;
           }
 
-          // 检查是否超时
           if (pollCount >= maxPolls) {
             console.error('搜索任务超时');
             setErrorMessage('搜索超时，请重试或尝试简化查询');
@@ -163,7 +156,6 @@ export default function WorkspaceDetailPage() {
             return;
           }
 
-          // 继续轮询
           setTimeout(pollProgress, pollInterval);
         } catch (error: any) {
           console.error('轮询任务状态失败:', error);
@@ -174,7 +166,6 @@ export default function WorkspaceDetailPage() {
         }
       };
 
-      // 开始第一次轮询
       setTimeout(pollProgress, pollInterval);
 
     } catch (error: any) {
@@ -184,7 +175,6 @@ export default function WorkspaceDetailPage() {
       setTotalSearchResults(0);
       setSearching(false);
 
-      // 设置失败状态
       setTaskStatus({
         task_id: '',
         status: 'failed',
@@ -193,12 +183,9 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  // 已添加到工作空间的论文ID集合（本次会话中添加的）
   const [addedPaperIds, setAddedPaperIds] = useState<Set<string>>(new Set());
 
-  // 检查论文是否已存在于工作空间
   const isPaperInWorkspace = (searchPaper: any): boolean => {
-    // 通过 semantic_scholar_id 或 id 匹配
     const searchId = searchPaper.semantic_scholar_id || searchPaper.id;
     if (searchId) {
       const exists = papers.some(p =>
@@ -207,7 +194,6 @@ export default function WorkspaceDetailPage() {
       );
       if (exists) return true;
     }
-    // 通过标题匹配（忽略大小写）
     const searchTitle = searchPaper.title?.toLowerCase().trim();
     if (searchTitle) {
       return papers.some(p => p.title?.toLowerCase().trim() === searchTitle);
@@ -231,7 +217,6 @@ export default function WorkspaceDetailPage() {
 
       setPapers([data, ...papers]);
       setPaperStates({ ...paperStates, [data.id]: 'idle' });
-      // 保留搜索结果，标记已添加的论文
       if (paper.id) {
         setAddedPaperIds(prev => new Set(prev).add(paper.id));
       }
@@ -253,30 +238,25 @@ export default function WorkspaceDetailPage() {
       setPaperProgress({ ...paperProgress, [paperId]: 0 });
       setErrorMessage('');
 
-      // 提交任务，获取task_id
       const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url);
       const taskId = parseResult.data.task_id;
 
-      // 开始轮询进度
-      const pollInterval = 2000; // 2秒轮询一次
-      const maxPolls = 150; // 最多轮询5分钟 (2s * 150 = 300s)
+      const pollInterval = 2000;
+      const maxPolls = 150;
       let pollCount = 0;
 
       const pollProgress = async (): Promise<void> => {
         try {
           pollCount++;
 
-          // 查询进度
           const progressResult = await mindmapAPI.getProgress(taskId);
           const { status, progress } = progressResult.data;
 
           console.log(`任务进度: ${status} - ${progress}%`);
 
-          // 更新进度显示
           setPaperProgress(prev => ({ ...prev, [paperId]: progress }));
 
           if (status === 'completed') {
-            // 任务完成，保存结果到数据库
             await mindmapAPI.complete(taskId, paperId);
 
             setPaperStates(prev => ({ ...prev, [paperId]: 'ready' }));
@@ -289,13 +269,10 @@ export default function WorkspaceDetailPage() {
 
             return;
           } else if (status === 'failed') {
-            // 任务失败
             throw new Error('思维导图生成失败');
           } else if (pollCount >= maxPolls) {
-            // 超时
             throw new Error('思维导图生成超时，请稍后刷新页面查看');
           } else {
-            // 继续轮询
             setTimeout(() => pollProgress(), pollInterval);
           }
         } catch (error: any) {
@@ -306,7 +283,6 @@ export default function WorkspaceDetailPage() {
         }
       };
 
-      // 开始第一次轮询
       setTimeout(() => pollProgress(), pollInterval);
 
     } catch (error: any) {
@@ -322,8 +298,8 @@ export default function WorkspaceDetailPage() {
 
   if (!workspace) {
     return (
-      <div className="min-h-screen bg-neutral-50 flex items-center justify-center">
-        <div className="text-body text-neutral-700">加载中...</div>
+      <div className="min-h-screen bg-dark-base flex items-center justify-center">
+        <Loader2 className="w-6 h-6 text-zinc-500 animate-spin" />
       </div>
     );
   }
@@ -336,22 +312,22 @@ export default function WorkspaceDetailPage() {
       case 'parsing':
         return (
           <>
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
             <span>解析中 ({progress}%)</span>
           </>
         );
       case 'ready':
         return (
           <>
-            <Eye className="w-4 h-4" />
-            <span>查看思维导图</span>
+            <Eye className="w-3.5 h-3.5" />
+            <span>查看</span>
           </>
         );
       case 'error':
         return (
           <>
-            <AlertCircle className="w-4 h-4" />
-            <span>重新解析</span>
+            <AlertCircle className="w-3.5 h-3.5" />
+            <span>重试</span>
           </>
         );
       default:
@@ -366,17 +342,17 @@ export default function WorkspaceDetailPage() {
 
   const getButtonClassName = (paperId: string) => {
     const state = paperStates[paperId];
-    const base = "flex items-center gap-2 text-caption font-medium transition-all";
-    
+    const base = "flex items-center gap-1.5 text-xs font-medium transition-all duration-200";
+
     switch (state) {
       case 'parsing':
-        return `${base} text-blue-600`;
+        return `${base} text-accent-blue`;
       case 'ready':
-        return `${base} text-emerald-600 hover:text-emerald-700`;
+        return `${base} text-emerald-400 hover:text-emerald-300`;
       case 'error':
-        return `${base} text-red-600 hover:text-red-700`;
+        return `${base} text-red-400 hover:text-red-300`;
       default:
-        return `${base} text-neutral-500`;
+        return `${base} text-zinc-500 hover:text-zinc-300`;
     }
   };
 
@@ -384,7 +360,6 @@ export default function WorkspaceDetailPage() {
     const state = paperStates[paperId];
     const paper = papers.find(p => p.id === paperId);
 
-    // 如果没有PDF，不执行任何操作
     if (paper && !paper.has_pdf) {
       return;
     }
@@ -398,219 +373,289 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  // PDF 来源徽章组件 - 显示在卡片右下角
+  // PDF Source Badge - Premium Dark Theme
   const PdfSourceBadge = ({ paper }: { paper: Paper }) => {
     if (!paper.has_pdf) {
       return (
-        <div
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-500 border border-neutral-200"
-          title="无PDF来源"
-        >
-          <FileX className="w-3.5 h-3.5" />
-          <span className="text-xs font-medium">无 PDF</span>
+        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-800/50 text-zinc-500 text-xs">
+          <FileX className="w-3 h-3" />
+          <span>无 PDF</span>
         </div>
       );
     }
     if (paper.pdf_source_type === 'local') {
       return (
-        <div
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
-          title="本地PDF文件"
-        >
-          <FileText className="w-3.5 h-3.5" />
-          <span className="text-xs font-medium">本地文件</span>
+        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 text-xs border border-emerald-500/20">
+          <FileText className="w-3 h-3" />
+          <span>本地</span>
         </div>
       );
     }
     return (
-      <div
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200"
-        title="远程PDF链接"
-      >
-        <Link2 className="w-3.5 h-3.5" />
-        <span className="text-xs font-medium">在线 PDF</span>
+      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-blue/10 text-accent-blue text-xs border border-accent-blue/20">
+        <Link2 className="w-3 h-3" />
+        <span>在线</span>
       </div>
     );
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50">
-      <nav className="bg-white/90 backdrop-blur-md border-b border-neutral-200 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center space-x-6">
-          <button
-            onClick={() => navigate('/workspaces')}
-            className="text-neutral-700 hover:text-neutral-900"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="text-caption text-neutral-500">工作区</div>
-            <div className="text-small font-semibold text-neutral-900">{workspace.name}</div>
+    <div className="min-h-screen bg-dark-base">
+      {/* Premium Navigation Bar */}
+      <nav className="bg-dark-surface/80 backdrop-blur-xl border-b border-dark-border-subtle sticky top-0 z-50">
+        <div className="px-6 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => navigate('/workspaces')}
+              className="p-2 -ml-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-accent-blue to-accent-purple flex items-center justify-center">
+                <span className="text-white text-sm font-semibold">{workspace.name.charAt(0).toUpperCase()}</span>
+              </div>
+              <div>
+                <h1 className="text-sm font-semibold text-zinc-100">{workspace.name}</h1>
+                <p className="text-xs text-zinc-500">{papers.length} 篇论文</p>
+              </div>
+            </div>
           </div>
+
+          {/* Upload Button in Nav */}
+          <button
+            onClick={() => setIsUploadModalOpen(true)}
+            className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle rounded-lg transition-all duration-200 group"
+          >
+            <Upload className="w-4 h-4 text-zinc-500 group-hover:text-accent-blue transition-colors" />
+            <span className="text-sm text-zinc-400 group-hover:text-zinc-300 hidden sm:inline">上传</span>
+          </button>
         </div>
       </nav>
 
-      <div className="max-w-7xl mx-auto px-6 py-12">
-        {errorMessage && (
-          <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="text-small text-red-900">{errorMessage}</p>
-            </div>
+      {/* Error Message - Floating */}
+      {errorMessage && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-lg w-full mx-4">
+          <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex items-start gap-3 backdrop-blur-xl shadow-dark-lg">
+            <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+            <p className="text-sm text-zinc-300 flex-1">{errorMessage}</p>
             <button
               onClick={() => setErrorMessage('')}
-              className="ml-auto text-red-600 hover:text-red-700"
+              className="text-zinc-500 hover:text-zinc-300 transition-colors"
             >
               ✕
             </button>
           </div>
-        )}
+        </div>
+      )}
 
-        <div className="mb-12">
-          <div className="max-w-5xl">
-            <div className="flex items-start space-x-4">
-              <div className="flex-1">
-                <StructuredSearchForm
-                  onSearch={handleSearch}
-                  searching={searching}
-                  searchCost={getCost('search') ?? undefined}
-                />
-              </div>
+      {/* Two-Panel Layout - Premium Design */}
+      <div className="flex flex-col lg:flex-row h-[calc(100vh-56px)]">
 
-              <button
-                onClick={() => setIsUploadModalOpen(true)}
-                className="flex items-center space-x-2 px-4 py-4 border-2 border-neutral-200 rounded-lg hover:border-primary-400 hover:text-primary-600 transition-colors group"
-                title="上传PDF论文"
-              >
-                <Upload className="w-5 h-5 text-neutral-500 group-hover:text-primary-600" />
-                <span className="text-body font-medium">上传</span>
-              </button>
+        {/* Left Panel - Saved Papers (50% on desktop) */}
+        <div className="lg:w-1/2 xl:w-[55%] bg-dark-surface border-r border-dark-border-subtle flex flex-col">
+
+          {/* Mobile Toggle Header */}
+          <button
+            onClick={() => setIsSavedPapersExpanded(!isSavedPapersExpanded)}
+            className="lg:hidden flex items-center justify-between px-5 py-4 border-b border-dark-border-subtle"
+          >
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-accent-blue" />
+              <span className="text-sm font-medium text-zinc-300">
+                已保存论文
+              </span>
+              <span className="text-xs text-zinc-500 bg-dark-elevated px-2 py-0.5 rounded-full">
+                {papers.length}
+              </span>
+            </div>
+            {isSavedPapersExpanded ? (
+              <ChevronUp className="w-4 h-4 text-zinc-500" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-500" />
+            )}
+          </button>
+
+          {/* Desktop Header */}
+          <div className="hidden lg:flex items-center justify-between px-6 py-4 border-b border-dark-border-subtle bg-dark-surface/50">
+            <div className="flex items-center gap-3">
+              <div className="w-2 h-2 rounded-full bg-accent-blue" />
+              <h2 className="text-sm font-medium text-zinc-300">已保存论文</h2>
+              <span className="text-xs text-zinc-500 bg-dark-elevated px-2 py-0.5 rounded-full">
+                {papers.length}
+              </span>
+            </div>
+          </div>
+
+          {/* Papers List - Premium Cards */}
+          <div className={`${isSavedPapersExpanded ? 'block' : 'hidden'} lg:block flex-1 overflow-y-auto`}>
+            <div className="p-4 lg:p-5 space-y-3">
+              {papers.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-dark-border-default bg-dark-base/50 p-10 text-center">
+                  <div className="w-12 h-12 rounded-xl bg-dark-elevated mx-auto mb-4 flex items-center justify-center">
+                    <Search className="w-5 h-5 text-zinc-600" />
+                  </div>
+                  <p className="text-sm text-zinc-500 mb-1">还没有保存任何论文</p>
+                  <p className="text-xs text-zinc-600">搜索或上传PDF文件开始</p>
+                </div>
+              ) : (
+                papers.map((paper) => {
+                  const state = paperStates[paper.id];
+                  const hasPdf = paper.has_pdf !== false;
+
+                  return (
+                    <div
+                      key={paper.id}
+                      className={`group bg-dark-elevated rounded-xl border border-dark-border-subtle p-4 transition-all duration-300 ${
+                        !hasPdf ? 'opacity-50 cursor-not-allowed' :
+                        state === 'parsing' ? 'opacity-80 cursor-wait' :
+                        'cursor-pointer hover:bg-dark-hover hover:border-dark-border-default hover:shadow-dark-md hover:-translate-y-0.5'
+                      }`}
+                      onClick={() => handlePaperClick(paper.id)}
+                    >
+                      {/* Title */}
+                      <h3 className="text-sm font-medium text-zinc-200 leading-relaxed line-clamp-2 mb-2 group-hover:text-zinc-100 transition-colors">
+                        {paper.title}
+                      </h3>
+
+                      {/* Authors & Year */}
+                      {(paper.authors || paper.publication_year) && (
+                        <div className="flex items-center gap-2 text-xs text-zinc-500 mb-2">
+                          {paper.authors && paper.authors.length > 0 && (
+                            <span className="truncate max-w-[200px]">
+                              {typeof paper.authors[0] === 'string'
+                                ? paper.authors[0]
+                                : (paper.authors[0] as any)?.name}
+                              {paper.authors.length > 1 && ` 等`}
+                            </span>
+                          )}
+                          {paper.publication_year && (
+                            <>
+                              <span className="text-zinc-700">·</span>
+                              <span>{paper.publication_year}</span>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Abstract */}
+                      <p className="text-xs text-zinc-500 line-clamp-2 leading-relaxed mb-3">
+                        {paper.abstract || '暂无摘要'}
+                      </p>
+
+                      {/* Footer */}
+                      <div className="flex items-center justify-between pt-3 border-t border-dark-border-subtle">
+                        {hasPdf ? (
+                          <div className={getButtonClassName(paper.id)}>
+                            {getButtonContent(paper.id)}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 text-xs text-zinc-600">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            <span>无法解析</span>
+                          </div>
+                        )}
+                        <PdfSourceBadge paper={paper} />
+                      </div>
+
+                      {/* Parsing Progress */}
+                      {state === 'parsing' && (
+                        <div className="mt-3 pt-3 border-t border-dark-border-subtle">
+                          <div className="h-1 bg-dark-base rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-accent-blue to-accent-purple rounded-full transition-all duration-300"
+                              style={{ width: `${paperProgress[paper.id] || 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Panel - Search & Results */}
+        <div className="flex-1 bg-dark-base overflow-y-auto">
+          <div className="p-4 lg:p-6 space-y-6">
+
+            {/* Search Section - Premium Card */}
+            <div className="bg-dark-surface rounded-xl border border-dark-border-subtle p-5">
+              <StructuredSearchForm
+                onSearch={handleSearch}
+                searching={searching}
+                searchCost={getCost('search') ?? undefined}
+              />
+
+              {/* Search Progress */}
+              {searching && taskStatus && (
+                <div className="mt-5 pt-5 border-t border-dark-border-subtle">
+                  <SearchProgressIndicator status={taskStatus} />
+                </div>
+              )}
             </div>
 
-            {/* 搜索进度指示器 */}
-            {searching && taskStatus && (
-              <div className="mt-4">
-                <SearchProgressIndicator status={taskStatus} />
+            {/* Search Results */}
+            {searchPerformed && (
+              <div>
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-1.5 h-1.5 rounded-full bg-accent-purple" />
+                  <h2 className="text-sm font-medium text-zinc-400">
+                    检索结果
+                  </h2>
+                  {totalSearchResults > 0 && (
+                    <span className="text-xs text-zinc-600 bg-dark-elevated px-2 py-0.5 rounded-full">
+                      {totalSearchResults} 篇
+                    </span>
+                  )}
+                </div>
+
+                {searchResults.length > 0 ? (
+                  <div className="space-y-3">
+                    {searchResults.map((paper, index) => {
+                      const inWorkspace = isPaperInWorkspace(paper);
+                      const justAdded = paper.id ? addedPaperIds.has(paper.id) : false;
+                      return (
+                        <EnhancedSearchResultCard
+                          key={paper.id || index}
+                          paper={paper}
+                          onAddToWorkspace={savePaper}
+                          isAdded={justAdded}
+                          isInWorkspace={inWorkspace}
+                        />
+                      );
+                    })}
+                  </div>
+                ) : !searching ? (
+                  <div className="rounded-xl border border-dashed border-dark-border-default bg-dark-surface/50 p-10 text-center">
+                    <p className="text-sm text-zinc-500">
+                      未找到与 "<span className="text-zinc-400">{lastSearchQuery}</span>" 相关的论文
+                    </p>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
         </div>
-
-        <div className="mb-12">
-          <h2 className="text-title-s font-semibold text-neutral-900 mb-6">
-            已保存论文（{papers.length}篇）
-          </h2>
-          {papers.length === 0 ? (
-            <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">
-              <p className="text-body text-neutral-500">
-                使用上方搜索框检索论文，或上传PDF文件
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {papers.map((paper) => {
-                const state = paperStates[paper.id];
-                const hasPdf = paper.has_pdf !== false; // 默认兼容旧数据
-
-                return (
-                  <div
-                    key={paper.id}
-                    className={`bg-white rounded-lg shadow-sm border border-neutral-200 p-6 transition-all flex flex-col ${
-                      !hasPdf ? 'cursor-not-allowed opacity-60' :
-                      state === 'parsing' ? 'cursor-wait opacity-75' : 'cursor-pointer hover:shadow-md'
-                    }`}
-                    onClick={() => handlePaperClick(paper.id)}
-                  >
-                    {/* 标题区域 */}
-                    <div className="flex items-start justify-between mb-3">
-                      <h3 className="text-body-l font-semibold text-neutral-900 flex-1 line-clamp-2">
-                        {paper.title}
-                      </h3>
-                      {paper.importance_score && (
-                        <div className="bg-primary-100 text-primary-900 px-2 py-1 rounded text-caption ml-2 shrink-0">
-                          {paper.importance_score}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* 摘要 */}
-                    <p className="text-small text-neutral-700 line-clamp-2 mb-4 flex-1">
-                      {paper.abstract || '无摘要'}
-                    </p>
-
-                    {/* 底部区域：操作按钮 + PDF状态徽章 */}
-                    <div className="flex items-center justify-between pt-2 border-t border-neutral-100">
-                      {hasPdf ? (
-                        <div className={getButtonClassName(paper.id)}>
-                          {getButtonContent(paper.id)}
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 text-caption text-neutral-400">
-                          <AlertCircle className="w-4 h-4" />
-                          <span>无法生成思维导图</span>
-                        </div>
-                      )}
-                      <PdfSourceBadge paper={paper} />
-                    </div>
-
-                    {state === 'parsing' && (
-                      <p className="text-xs text-neutral-500 mt-2">
-                        解析需要2-5分钟，您可以继续浏览其他内容
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {searchPerformed && (
-          <div>
-            <h2 className="text-title-s font-semibold text-neutral-900 mb-6">
-              检索结果 {totalSearchResults > 0 ? `(共 ${totalSearchResults} 篇)` : ''}
-            </h2>
-            {searchResults.length > 0 ? (
-              <div className="space-y-4">
-                {searchResults.map((paper, index) => {
-                  const inWorkspace = isPaperInWorkspace(paper);
-                  const justAdded = paper.id ? addedPaperIds.has(paper.id) : false;
-                  return (
-                    <EnhancedSearchResultCard
-                      key={paper.id || index}
-                      paper={paper}
-                      onAddToWorkspace={savePaper}
-                      isAdded={justAdded}
-                      isInWorkspace={inWorkspace}
-                    />
-                  );
-                })}
-              </div>
-            ) : !searching ? (
-              <div className="bg-white rounded-lg border-2 border-dashed border-neutral-200 p-12 text-center">
-                <p className="text-body text-neutral-500">
-                  未找到与 "{lastSearchQuery}" 相关的论文
-                </p>
-              </div>
-            ) : null}
-          </div>
-        )}
-
-        {workspace && (
-          <FileUploadModal
-            isOpen={isUploadModalOpen}
-            onClose={() => setIsUploadModalOpen(false)}
-            workspaceId={workspace.id}
-            onUploadComplete={() => {
-              loadPapers();
-            }}
-            onError={(message) => {
-              setErrorMessage(message);
-              setTimeout(() => setErrorMessage(''), 5000);
-            }}
-          />
-        )}
       </div>
+
+      {/* Upload Modal */}
+      {workspace && (
+        <FileUploadModal
+          isOpen={isUploadModalOpen}
+          onClose={() => setIsUploadModalOpen(false)}
+          workspaceId={workspace.id}
+          onUploadComplete={() => {
+            loadPapers();
+          }}
+          onError={(message) => {
+            setErrorMessage(message);
+            setTimeout(() => setErrorMessage(''), 5000);
+          }}
+        />
+      )}
     </div>
   );
 }

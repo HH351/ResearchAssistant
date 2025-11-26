@@ -4,11 +4,14 @@
  */
 
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { workspaceAPI, paperAPI } from '../lib/api';
+import { ArrowLeft, Play, Trash2, Server, Database, Search, FolderPlus, User, Terminal } from 'lucide-react';
 
 export default function APITestPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [testResults, setTestResults] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -63,113 +66,194 @@ export default function APITestPage() {
   const runAllTests = async () => {
     setLoading(true);
     setTestResults([]);
-    
+
     await testHealthCheck();
     await new Promise(resolve => setTimeout(resolve, 500));
-    
+
     await testWorkspaceList();
     await new Promise(resolve => setTimeout(resolve, 500));
-    
+
     await testCreateWorkspace();
     await new Promise(resolve => setTimeout(resolve, 500));
-    
+
     await testSearchPapers();
-    
+
     setLoading(false);
     addResult('🎉 所有测试完成！');
   };
 
   return (
-    <div className="min-h-screen bg-neutral-50 p-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="bg-white rounded-xl shadow-lg p-8">
-          <h1 className="text-3xl font-bold text-neutral-900 mb-2">
-            API连接测试
-          </h1>
-          <p className="text-neutral-600 mb-6">
-            测试FastAPI后端连接和基本功能
-          </p>
-
+    <div className="min-h-screen bg-dark-base">
+      {/* Navigation Bar */}
+      <nav className="bg-dark-surface/80 backdrop-blur-xl border-b border-dark-border-subtle sticky top-0 z-50">
+        <div className="max-w-4xl mx-auto px-6 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => navigate(-1)}
+              className="p-2 -ml-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center">
+              <Terminal className="w-4 h-4 text-white" />
+            </div>
+            <span className="text-sm font-semibold text-zinc-100">API 测试</span>
+          </div>
           {user && (
-            <div className="bg-primary-50 border-l-4 border-primary-500 p-4 mb-6">
-              <p className="text-sm text-primary-900">
-                <strong>当前用户:</strong> {user.email}
-              </p>
+            <div className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated rounded-lg border border-dark-border-subtle">
+              <User className="w-3.5 h-3.5 text-zinc-500" />
+              <span className="text-xs text-zinc-400 font-mono">{user.user_id || user.email}</span>
             </div>
           )}
+        </div>
+      </nav>
 
-          <div className="space-y-4 mb-6">
+      <div className="max-w-4xl mx-auto px-6 py-12">
+        {/* Header */}
+        <div className="mb-10">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="text-xs text-zinc-500 uppercase tracking-wider">Developer Tools</span>
+          </div>
+          <h1 className="text-3xl font-bold text-zinc-100 mb-3 tracking-tight">
+            API 连接测试
+          </h1>
+          <p className="text-base text-zinc-500 leading-relaxed">
+            测试 FastAPI 后端连接和基本功能
+          </p>
+        </div>
+
+        {/* User Info Card */}
+        {user && (
+          <div className="bg-dark-surface rounded-xl border border-dark-border-subtle p-4 mb-8">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-blue/20 to-accent-purple/20 flex items-center justify-center">
+                <User className="w-5 h-5 text-accent-blue" />
+              </div>
+              <div>
+                <p className="text-xs text-zinc-500 mb-0.5">当前用户</p>
+                <p className="text-sm font-medium text-zinc-200 font-mono">
+                  {user.user_id || user.email}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Test Actions */}
+        <div className="bg-dark-surface rounded-xl border border-dark-border-subtle p-6 mb-6">
+          <div className="space-y-4">
+            {/* Run All Tests Button */}
             <button
               onClick={runAllTests}
               disabled={loading}
-              className="w-full bg-primary-500 text-white py-3 px-6 rounded-lg font-medium hover:bg-primary-600 transition-colors disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-accent-blue to-accent-purple hover:opacity-90 text-white py-3.5 px-6 rounded-xl font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-glow-blue"
             >
+              <Play className="w-4 h-4" />
               {loading ? '测试中...' : '运行所有测试'}
             </button>
 
-            <div className="grid grid-cols-2 gap-4">
+            {/* Individual Test Buttons */}
+            <div className="grid grid-cols-2 gap-3">
               <button
                 onClick={testHealthCheck}
                 disabled={loading}
-                className="bg-neutral-100 text-neutral-900 py-2 px-4 rounded-lg hover:bg-neutral-200 transition-colors disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle text-zinc-300 py-2.5 px-4 rounded-xl text-sm font-medium transition-all duration-200 disabled:opacity-50"
               >
+                <Server className="w-4 h-4 text-emerald-500" />
                 健康检查
               </button>
 
               <button
                 onClick={testWorkspaceList}
                 disabled={loading}
-                className="bg-neutral-100 text-neutral-900 py-2 px-4 rounded-lg hover:bg-neutral-200 transition-colors disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle text-zinc-300 py-2.5 px-4 rounded-xl text-sm font-medium transition-all duration-200 disabled:opacity-50"
               >
+                <Database className="w-4 h-4 text-accent-blue" />
                 获取工作空间
               </button>
 
               <button
                 onClick={testCreateWorkspace}
                 disabled={loading}
-                className="bg-neutral-100 text-neutral-900 py-2 px-4 rounded-lg hover:bg-neutral-200 transition-colors disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle text-zinc-300 py-2.5 px-4 rounded-xl text-sm font-medium transition-all duration-200 disabled:opacity-50"
               >
+                <FolderPlus className="w-4 h-4 text-accent-purple" />
                 创建工作空间
               </button>
 
               <button
                 onClick={testSearchPapers}
                 disabled={loading}
-                className="bg-neutral-100 text-neutral-900 py-2 px-4 rounded-lg hover:bg-neutral-200 transition-colors disabled:opacity-50"
+                className="flex items-center justify-center gap-2 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle text-zinc-300 py-2.5 px-4 rounded-xl text-sm font-medium transition-all duration-200 disabled:opacity-50"
               >
+                <Search className="w-4 h-4 text-amber-500" />
                 搜索论文
               </button>
             </div>
           </div>
+        </div>
 
-          <div className="bg-neutral-900 text-neutral-100 rounded-lg p-4 font-mono text-sm max-h-96 overflow-y-auto">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-neutral-400">测试结果</span>
-              <button
-                onClick={() => setTestResults([])}
-                className="text-neutral-400 hover:text-white text-xs"
-              >
-                清空
-              </button>
+        {/* Results Terminal */}
+        <div className="bg-dark-elevated rounded-xl border border-dark-border-subtle overflow-hidden">
+          <div className="flex items-center justify-between px-4 py-3 bg-dark-surface border-b border-dark-border-subtle">
+            <div className="flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-zinc-500" />
+              <span className="text-xs font-medium text-zinc-400">测试结果</span>
             </div>
+            <button
+              onClick={() => setTestResults([])}
+              className="flex items-center gap-1.5 px-2.5 py-1 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg text-xs transition-colors"
+            >
+              <Trash2 className="w-3 h-3" />
+              清空
+            </button>
+          </div>
+          <div className="p-4 font-mono text-sm max-h-96 overflow-y-auto">
             {testResults.length === 0 ? (
-              <p className="text-neutral-500">等待测试...</p>
+              <p className="text-zinc-600">等待测试...</p>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {testResults.map((result, index) => (
-                  <div key={index} className="text-xs">
+                  <div
+                    key={index}
+                    className={`text-xs leading-relaxed ${
+                      result.includes('✅') ? 'text-emerald-400' :
+                      result.includes('❌') ? 'text-red-400' :
+                      result.includes('🎉') ? 'text-amber-400' :
+                      'text-zinc-400'
+                    }`}
+                  >
                     {result}
                   </div>
                 ))}
               </div>
             )}
           </div>
+        </div>
 
-          <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
-            <h3 className="font-semibold text-neutral-900 mb-2">配置信息</h3>
-            <div className="space-y-1 text-sm text-neutral-600">
-              <p><strong>后端地址:</strong> {import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'}</p>
-              <p><strong>Token:</strong> {localStorage.getItem('access_token') ? '已设置' : '未设置'}</p>
+        {/* Config Info */}
+        <div className="mt-6 bg-dark-surface rounded-xl border border-dark-border-subtle p-5">
+          <h3 className="text-sm font-semibold text-zinc-300 mb-4 flex items-center gap-2">
+            <Server className="w-4 h-4 text-zinc-500" />
+            配置信息
+          </h3>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between py-2 border-b border-dark-border-subtle">
+              <span className="text-xs text-zinc-500">后端地址</span>
+              <span className="text-xs text-zinc-300 font-mono">
+                {import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-xs text-zinc-500">Token</span>
+              <span className={`text-xs font-medium px-2 py-0.5 rounded-lg ${
+                localStorage.getItem('access_token')
+                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                  : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+              }`}>
+                {localStorage.getItem('access_token') ? '已设置' : '未设置'}
+              </span>
             </div>
           </div>
         </div>

@@ -691,7 +691,7 @@ export default function PaperReadingPage() {
         type: 'smoothstep',
         animated: false,
         style: {
-          stroke: '#94a3b8',
+          stroke: '#52525B',
           strokeWidth: 2,
           strokeLinecap: 'round',
         },
@@ -722,7 +722,7 @@ export default function PaperReadingPage() {
           type: 'smoothstep',
           animated: !!arrow.label,
           style: {
-            stroke: arrow.label ? '#f59e0b' : '#94a3b8',
+            stroke: arrow.label ? '#f59e0b' : '#52525B',
             strokeWidth: 2,
             strokeDasharray: arrow.label ? undefined : '6 3',
             strokeLinecap: 'round',
@@ -1432,47 +1432,60 @@ export default function PaperReadingPage() {
 
   if (loading) {
     return (
-      <div className="h-screen bg-neutral-50 flex items-center justify-center">
-        <div className="text-body text-neutral-700">Loading...</div>
+      <div className="h-screen bg-dark-base flex items-center justify-center">
+        <div className="flex items-center gap-3">
+          <Loader2 className="w-5 h-5 text-accent-blue animate-spin" />
+          <span className="text-sm text-zinc-500">Loading...</span>
+        </div>
       </div>
     );
   }
 
   if (!paper) {
     return (
-      <div className="h-screen bg-neutral-50 flex items-center justify-center">
-        <div className="text-body text-neutral-700">Paper not found</div>
+      <div className="h-screen bg-dark-base flex items-center justify-center">
+        <div className="text-center">
+          <p className="text-sm text-zinc-400">Paper not found</p>
+          <button
+            onClick={() => navigate(-1)}
+            className="mt-4 px-4 py-2 bg-dark-elevated hover:bg-dark-hover text-zinc-300 rounded-lg text-sm transition-colors"
+          >
+            返回
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen bg-neutral-50 flex flex-col">
+    <div className="h-screen bg-dark-base flex flex-col">
       {/* Navigation bar */}
-      <div className="bg-white border-b border-neutral-200 px-6 py-3 flex items-center space-x-4 shrink-0">
+      <div className="bg-dark-surface/80 backdrop-blur-xl border-b border-dark-border-subtle px-6 py-3 flex items-center gap-4 shrink-0">
         <button
           onClick={() => navigate(-1)}
-          className="text-neutral-700 hover:text-neutral-900"
+          className="p-2 -ml-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="text-body font-semibold text-neutral-900 line-clamp-1">
+          <h1 className="text-sm font-semibold text-zinc-100 line-clamp-1">
             {paper.title}
           </h1>
-          <div className="text-caption text-neutral-500">
+          <div className="text-xs text-zinc-500">
             {paper.authors?.slice(0, 3).map((a: any) => a.name).join(', ')}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {hasCoordinates && (
-            <div className="text-caption text-emerald-600 font-medium">
-              Linked Highlighting
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span className="text-xs text-emerald-400 font-medium">Linked</span>
             </div>
           )}
           {mindmapData.some(n => n.tags && n.tags.length > 0) && (
-            <div className="text-caption text-purple-600 font-medium">
-              LLM Enhanced
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-accent-purple/10 border border-accent-purple/20 rounded-lg">
+              <div className="w-1.5 h-1.5 rounded-full bg-accent-purple" />
+              <span className="text-xs text-purple-400 font-medium">LLM Enhanced</span>
             </div>
           )}
         </div>
@@ -1481,38 +1494,40 @@ export default function PaperReadingPage() {
       {/* Main content area: Left PDF (50%) + Right Panel (50%) */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left: PDF viewer */}
-        <div className="w-1/2 border-r border-neutral-200 flex flex-col bg-neutral-100">
+        <div className="w-1/2 border-r border-dark-border-subtle flex flex-col bg-dark-base">
           {/* PDF controls */}
-          <div className="bg-white border-b border-neutral-200 px-4 py-2 flex items-center justify-between shrink-0">
-            <div className="flex items-center space-x-3">
+          <div className="bg-dark-surface border-b border-dark-border-subtle px-4 py-2 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-3">
               <button
                 onClick={() => scrollToPage(Math.max(1, currentPage - 1))}
                 disabled={currentPage <= 1}
-                className="p-1 hover:bg-neutral-100 rounded disabled:opacity-50"
+                className="p-1.5 hover:bg-dark-hover rounded-lg disabled:opacity-30 transition-colors"
                 title="上一页"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4 text-zinc-400" />
               </button>
-              <span className="text-small text-neutral-700">
+              <span className="text-xs text-zinc-400 font-medium tabular-nums">
                 {currentPage} / {numPages || '?'}
               </span>
               <button
                 onClick={() => scrollToPage(Math.min(numPages || 1, currentPage + 1))}
                 disabled={currentPage >= (numPages || 1)}
-                className="p-1 hover:bg-neutral-100 rounded disabled:opacity-50"
+                className="p-1.5 hover:bg-dark-hover rounded-lg disabled:opacity-30 transition-colors"
                 title="下一页"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4 text-zinc-400" />
               </button>
             </div>
-            
-            <div className="flex items-center space-x-2">
-              <button onClick={zoomOut} className="p-1 hover:bg-neutral-100 rounded">
-                <ZoomOut className="w-4 h-4" />
+
+            <div className="flex items-center gap-2">
+              <button onClick={zoomOut} className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors">
+                <ZoomOut className="w-4 h-4 text-zinc-400" />
               </button>
-              <span className="text-small text-neutral-700">{Math.round(scale * 100)}%</span>
-              <button onClick={zoomIn} className="p-1 hover:bg-neutral-100 rounded">
-                <ZoomIn className="w-4 h-4" />
+              <span className="text-xs text-zinc-500 font-medium tabular-nums w-12 text-center">
+                {Math.round(scale * 100)}%
+              </span>
+              <button onClick={zoomIn} className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors">
+                <ZoomIn className="w-4 h-4 text-zinc-400" />
               </button>
             </div>
           </div>
@@ -1520,25 +1535,28 @@ export default function PaperReadingPage() {
           {/* PDF render area */}
           <div
             ref={pdfContainerRef}
-            className="flex-1 overflow-auto p-4 flex flex-col items-center"
+            className="flex-1 overflow-auto p-4 flex flex-col items-center bg-dark-elevated/50"
             onMouseEnter={() => setIsMouseOverPDF(true)}
             onMouseLeave={() => setIsMouseOverPDF(false)}
           >
             {pdfUrl ? (
               pdfLoading ? (
                 <div className="flex-1 flex items-center justify-center">
-                  <div className="text-small text-neutral-500">Loading PDF...</div>
+                  <div className="flex items-center gap-3">
+                    <Loader2 className="w-4 h-4 text-accent-blue animate-spin" />
+                    <span className="text-xs text-zinc-500">Loading PDF...</span>
+                  </div>
                 </div>
               ) : pdfError ? (
                 <div className="flex-1 flex items-center justify-center">
-                  <div className="text-small text-red-500">{pdfError}</div>
+                  <div className="text-sm text-red-400">{pdfError}</div>
                 </div>
               ) : pdfSource ? (
                 <Document
                   file={pdfSource}
                   onLoadSuccess={onDocumentLoadSuccess}
-                  loading={<div className="text-small text-neutral-500">Rendering PDF...</div>}
-                  error={<div className="text-small text-red-500">Failed to render PDF</div>}
+                  loading={<div className="flex items-center gap-2"><Loader2 className="w-4 h-4 text-accent-blue animate-spin" /><span className="text-xs text-zinc-500">Rendering PDF...</span></div>}
+                  error={<div className="text-sm text-red-400">Failed to render PDF</div>}
                 >
                   <div className="space-y-4">
                     {numPages && Array.from({ length: numPages }, (_, index) => index + 1).map((pageNum) => {
@@ -1586,31 +1604,31 @@ export default function PaperReadingPage() {
                                         top: `${yMin * scale}px`,
                                         width: `${(xMax - xMin) * scale}px`,
                                         height: `${(yMax - yMin) * scale}px`,
-                                        backgroundColor: 'rgba(255, 215, 0, 0.3)',
-                                        border: '2px solid #FFD700',
+                                        backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                                        border: '2px solid #3B82F6',
                                         cursor: 'pointer',
                                         pointerEvents: 'auto',
                                         transition: 'all 0.2s ease',
                                         zIndex: 10,
                                       }}
-                                      className="hover:bg-yellow-400/40"
+                                      className="hover:bg-accent-blue/30"
                                       title="点击跳转到思维导图节点"
                                     />
                                   );
                                 })}
 
                               {/* Page number indicator */}
-                              <div className="absolute top-2 right-2 bg-black/50 text-white px-2 py-1 rounded text-xs">
+                              <div className="absolute top-2 right-2 bg-dark-surface/80 backdrop-blur-sm text-zinc-400 px-2 py-1 rounded-lg text-xs border border-dark-border-subtle">
                                 {pageNum}
                               </div>
                             </>
                           ) : (
                             /* Placeholder for unrendered pages */
                             <div
-                              className="flex items-center justify-center bg-neutral-100 border border-neutral-200 rounded"
+                              className="flex items-center justify-center bg-dark-elevated border border-dark-border-subtle rounded-lg"
                               style={{ height: `${1100 * scale}px` }}
                             >
-                              <div className="text-neutral-400 text-sm">
+                              <div className="text-zinc-600 text-sm">
                                 Page {pageNum}
                               </div>
                             </div>
@@ -1624,9 +1642,9 @@ export default function PaperReadingPage() {
             ) : (
               <div className="flex-1 flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-body text-neutral-500 mb-2">PDF file not available</p>
-                  <p className="text-small text-neutral-400">
-                    Please parse the PDF from the paper details page to enable linked reading.
+                  <p className="text-sm text-zinc-400 mb-2">PDF 文件不可用</p>
+                  <p className="text-xs text-zinc-600">
+                    请从论文详情页面解析 PDF 以启用关联阅读。
                   </p>
                 </div>
               </div>
@@ -1637,23 +1655,26 @@ export default function PaperReadingPage() {
         {/* Right: Mindmap (top) + Chat Area (bottom) */}
         <div className="w-1/2 flex flex-col">
           {/* Top: Mindmap */}
-          <div 
-            className={`border-b border-neutral-200 relative transition-all duration-300 min-h-0 ${
+          <div
+            className={`border-b border-dark-border-subtle relative transition-all duration-300 min-h-0 ${
               mindmapCollapsed ? 'h-12 flex-none' : 'flex-1'
             }`}
           >
             {/* Mindmap title bar */}
-            <div className="absolute top-0 left-0 right-0 bg-white border-b border-neutral-200 px-4 py-2 flex items-center justify-between z-10">
-              <h3 className="text-small font-semibold text-neutral-900">Paper Mindmap</h3>
+            <div className="absolute top-0 left-0 right-0 bg-dark-surface border-b border-dark-border-subtle px-4 py-2 flex items-center justify-between z-10">
+              <div className="flex items-center gap-2">
+                <div className="w-1.5 h-1.5 rounded-full bg-accent-purple" />
+                <h3 className="text-xs font-semibold text-zinc-300">Paper Mindmap</h3>
+              </div>
               <button
                 onClick={() => setMindmapCollapsed(!mindmapCollapsed)}
-                className="p-1 hover:bg-neutral-100 rounded transition-colors"
+                className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors"
                 title={mindmapCollapsed ? 'Expand Mindmap' : 'Collapse Mindmap'}
               >
                 {mindmapCollapsed ? (
-                  <ChevronDown className="w-4 h-4 text-neutral-600" />
+                  <ChevronDown className="w-4 h-4 text-zinc-500" />
                 ) : (
-                  <ChevronUp className="w-4 h-4 text-neutral-600" />
+                  <ChevronUp className="w-4 h-4 text-zinc-500" />
                 )}
               </button>
             </div>
@@ -1688,45 +1709,45 @@ export default function PaperReadingPage() {
                     defaultEdgeOptions={{
                       type: 'smoothstep',
                       animated: false,
-                      style: { stroke: '#94a3b8', strokeWidth: 2, strokeLinecap: 'round' },
+                      style: { stroke: '#52525B', strokeWidth: 2, strokeLinecap: 'round' },
                     }}
-                    className="bg-neutral-50"
+                    className="bg-dark-base"
                   >
                     <Controls showZoom={true} showFitView={true} showInteractive={false} />
-                    <Background />
+                    <Background color="#27272A" gap={20} />
                   </ReactFlow>
                 </div>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center space-y-3 text-center px-4">
+                <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-4">
                   {mindmapLoading ? (
                     <>
-                      <Loader2 className="w-5 h-5 text-neutral-400 animate-spin" />
-                      <p className="text-small text-neutral-500">正在加载思维导图...</p>
+                      <Loader2 className="w-5 h-5 text-accent-blue animate-spin" />
+                      <p className="text-xs text-zinc-500">正在加载思维导图...</p>
                     </>
                   ) : mindmapError ? (
                     <>
-                      <p className="text-small text-neutral-500">{mindmapError}</p>
+                      <p className="text-xs text-zinc-400">{mindmapError}</p>
                       <button
                         onClick={() => loadMindmapData()}
-                        className="px-3 py-1 text-xs rounded bg-neutral-900 text-white hover:bg-neutral-800 transition"
+                        className="px-3 py-1.5 text-xs rounded-lg bg-accent-blue hover:bg-accent-blue/90 text-white transition-colors"
                       >
                         重新加载
                       </button>
                     </>
                   ) : (
-                    <p className="text-small text-neutral-400">暂无思维导图数据</p>
+                    <p className="text-xs text-zinc-600">暂无思维导图数据</p>
                   )}
                 </div>
               )}
 
               {/* Summary nodes display */}
               {summaries.length > 0 && selectedNode && (
-                <div className="absolute bottom-4 left-4 right-4 bg-purple-50 border-2 border-purple-300 rounded-lg p-3 max-h-32 overflow-y-auto">
-                  <div className="text-xs font-semibold text-purple-700 mb-1">Related Summaries</div>
+                <div className="absolute bottom-4 left-4 right-4 bg-accent-purple/10 border border-accent-purple/30 rounded-xl p-3 max-h-32 overflow-y-auto backdrop-blur-sm">
+                  <div className="text-xs font-semibold text-purple-400 mb-1">Related Summaries</div>
                   {summaries
                     .filter(s => s.child_node_ids.includes(selectedNode.node_id || selectedNode.id))
                     .map((summary, idx) => (
-                      <div key={idx} className="text-xs text-purple-900 mb-1">
+                      <div key={idx} className="text-xs text-zinc-300 mb-1">
                         {summary.summary_text}
                       </div>
                     ))}
@@ -1736,38 +1757,38 @@ export default function PaperReadingPage() {
           </div>
 
           {/* Bottom: Chat Area */}
-          <div 
+          <div
             className={`flex transition-all duration-300 overflow-hidden min-h-0 ${
               chatCollapsed ? 'h-12 flex-none' : 'flex-1'
             }`}
           >
             {/* Session list sidebar */}
-            <div className={`bg-white flex flex-col border-r border-neutral-200 transition-all duration-300 ${
+            <div className={`bg-dark-surface flex flex-col border-r border-dark-border-subtle transition-all duration-300 ${
               sessionsCollapsed ? 'w-auto' : 'w-64'
             }`}>
               {/* Sessions header with + and collapse buttons */}
-              <div className="px-3 py-2 border-b border-neutral-200">
+              <div className="px-3 py-2 border-b border-dark-border-subtle">
                 <div className="flex items-center justify-between">
-                  <span className={`text-small font-medium text-neutral-700 ${sessionsCollapsed ? 'hidden' : ''}`}>
+                  <span className={`text-xs font-medium text-zinc-400 ${sessionsCollapsed ? 'hidden' : ''}`}>
                     Session History
                   </span>
-                  <div className={`flex items-center ${sessionsCollapsed ? 'w-full justify-center' : 'space-x-1'}`}>
+                  <div className={`flex items-center ${sessionsCollapsed ? 'w-full justify-center' : 'gap-1'}`}>
                     <button
                       onClick={createNewSession}
-                      className={`w-6 h-6 rounded-md bg-neutral-100 hover:bg-neutral-200 items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'}`}
+                      className={`w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'}`}
                       title="New Session"
                     >
-                      <Plus className="w-4 h-4 text-neutral-600" />
+                      <Plus className="w-4 h-4 text-zinc-500" />
                     </button>
                     <button
                       onClick={() => setSessionsCollapsed(!sessionsCollapsed)}
-                      className="w-6 h-6 rounded-md bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover flex items-center justify-center transition-colors"
                       title={sessionsCollapsed ? 'Expand Sessions' : 'Collapse Sessions'}
                     >
                       {sessionsCollapsed ? (
-                        <PanelLeftOpen className="w-4 h-4 text-neutral-600" />
+                        <PanelLeftOpen className="w-4 h-4 text-zinc-500" />
                       ) : (
-                        <PanelLeftClose className="w-4 h-4 text-neutral-600" />
+                        <PanelLeftClose className="w-4 h-4 text-zinc-500" />
                       )}
                     </button>
                   </div>
@@ -1777,11 +1798,11 @@ export default function PaperReadingPage() {
               {/* Sessions list */}
               <div className={`flex-1 overflow-y-auto ${sessionsCollapsed ? 'hidden' : 'block'}`}>
                 {sessionsLoading ? (
-                  <div className="p-4 text-center text-small text-neutral-400">
-                    Loading...
+                  <div className="p-4 text-center">
+                    <Loader2 className="w-4 h-4 text-accent-blue animate-spin mx-auto" />
                   </div>
                 ) : !Array.isArray(sessions) || sessions.length === 0 ? (
-                  <div className="p-4 text-center text-small text-neutral-400">
+                  <div className="p-4 text-center text-xs text-zinc-600">
                     No sessions yet
                   </div>
                 ) : (
@@ -1789,10 +1810,10 @@ export default function PaperReadingPage() {
                     {sessions.map((session) => (
                       <div
                         key={session.id}
-                        className={`group relative p-3 rounded-lg cursor-pointer transition-colors ${
+                        className={`group relative p-3 rounded-lg cursor-pointer transition-all duration-200 ${
                           currentSessionId === session.id
-                            ? 'bg-primary-50 border border-primary-200'
-                            : 'hover:bg-neutral-50 border border-transparent'
+                            ? 'bg-accent-blue/10 border border-accent-blue/30'
+                            : 'hover:bg-dark-hover border border-transparent'
                         }`}
                         onClick={() => {
                           if (editingSessionId !== session.id) {
@@ -1810,15 +1831,15 @@ export default function PaperReadingPage() {
                               if (e.key === 'Enter') handleRenameSave();
                               if (e.key === 'Escape') setEditingSessionId(null);
                             }}
-                            className="w-full px-2 py-1 border border-primary-300 rounded-md text-small focus:outline-none focus:ring-2 focus:ring-primary-500"
+                            className="w-full px-2 py-1 bg-dark-elevated border border-accent-blue/50 rounded-lg text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-accent-blue/50"
                             autoFocus
                           />
                         ) : (
                           <>
-                            <p className="text-small font-medium text-neutral-900 line-clamp-2 pr-6">
+                            <p className="text-xs font-medium text-zinc-300 line-clamp-2 pr-6">
                               {session.title}
                             </p>
-                            <p className="text-caption text-neutral-500 mt-1">
+                            <p className="text-[10px] text-zinc-600 mt-1">
                               {new Date(session.updated_at).toLocaleDateString('zh-CN')}
                             </p>
                             <div className="absolute top-2 right-2 flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -1827,20 +1848,20 @@ export default function PaperReadingPage() {
                                   e.stopPropagation();
                                   handleRenameStart(session);
                                 }}
-                                className="p-1 hover:bg-neutral-200 rounded"
+                                className="p-1 hover:bg-dark-elevated rounded-lg"
                                 title="Rename Session"
                               >
-                                <Pencil className="w-3.5 h-3.5 text-neutral-600" />
+                                <Pencil className="w-3 h-3 text-zinc-500" />
                               </button>
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   deleteSession(session.id);
                                 }}
-                                className="p-1 hover:bg-red-50 rounded"
+                                className="p-1 hover:bg-red-500/10 rounded-lg"
                                 title="Delete Session"
                               >
-                                <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                                <Trash2 className="w-3 h-3 text-red-400" />
                               </button>
                             </div>
                           </>
@@ -1853,19 +1874,19 @@ export default function PaperReadingPage() {
             </div>
 
             {/* Chat panel */}
-            <div className="flex-1 bg-white flex flex-col">
+            <div className="flex-1 bg-dark-base flex flex-col">
               {/* Chat header */}
-              <div className="border-b border-neutral-200 px-4 py-3 shrink-0">
+              <div className="border-b border-dark-border-subtle px-4 py-3 shrink-0">
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
                     {/* Mode toggle */}
-                    <div className="flex items-center space-x-1 mb-2">
+                    <div className="flex items-center gap-1 mb-2">
                       <button
                         onClick={() => setChatMode('qa')}
-                        className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-small font-medium transition-colors ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
                           chatMode === 'qa'
-                            ? 'bg-primary-500 text-white'
-                            : 'text-neutral-600 hover:bg-neutral-100'
+                            ? 'bg-accent-blue text-white'
+                            : 'text-zinc-500 hover:bg-dark-hover hover:text-zinc-300'
                         }`}
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
@@ -1873,26 +1894,26 @@ export default function PaperReadingPage() {
                       </button>
                       <button
                         onClick={() => setChatMode('idea')}
-                        className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-small font-medium transition-colors ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
                           chatMode === 'idea'
-                            ? 'bg-purple-500 text-white'
-                            : 'text-neutral-600 hover:bg-neutral-100'
+                            ? 'bg-accent-purple text-white'
+                            : 'text-zinc-500 hover:bg-dark-hover hover:text-zinc-300'
                         }`}
                       >
                         <Lightbulb className="w-3.5 h-3.5" />
                         <span>Generate Idea</span>
                       </button>
                     </div>
-                    
+
                     {selectedNode && (
                       <div className="mt-1">
-                        <p className="text-caption text-neutral-500 line-clamp-2">
+                        <p className="text-xs text-zinc-500 line-clamp-2">
                           {selectedNode.summary}
                         </p>
                         {selectedNode.tags && selectedNode.tags.length > 0 && (
                           <div className="flex gap-1 mt-1">
                             {selectedNode.tags.map((tag, idx) => (
-                              <span key={idx} className={`tag tag-${tag} px-2 py-0.5 rounded-full`}>
+                              <span key={idx} className={`tag tag-${tag} px-2 py-0.5 rounded-full text-[10px]`}>
                                 {tag}
                               </span>
                             ))}
@@ -1901,16 +1922,16 @@ export default function PaperReadingPage() {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center space-x-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       onClick={() => setChatCollapsed(!chatCollapsed)}
-                      className="p-1 hover:bg-neutral-100 rounded transition-colors"
+                      className="p-1.5 hover:bg-dark-hover rounded-lg transition-colors"
                       title={chatCollapsed ? 'Expand Chat' : 'Collapse Chat'}
                     >
                       {chatCollapsed ? (
-                        <ChevronUp className="w-4 h-4 text-neutral-600" />
+                        <ChevronUp className="w-4 h-4 text-zinc-500" />
                       ) : (
-                        <ChevronDown className="w-4 h-4 text-neutral-600" />
+                        <ChevronDown className="w-4 h-4 text-zinc-500" />
                       )}
                     </button>
                   </div>
@@ -1926,7 +1947,7 @@ export default function PaperReadingPage() {
               >
                 {chatMessages.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
-                    <p className="text-small text-neutral-400">
+                    <p className="text-xs text-zinc-600">
                       {chatMode === 'qa'
                         ? (selectedNode ? 'Ask about this section' : 'Ask about the whole paper')
                         : (selectedNode ? 'Generate ideas based on this node' : 'Collaborate with AI to generate ideas')}
@@ -1936,15 +1957,15 @@ export default function PaperReadingPage() {
                   chatMessages.map((msg, idx) => (
                     <div
                       key={idx}
-                      className={`flex items-start space-x-3 ${
-                        msg.role === 'user' ? 'flex-row-reverse space-x-reverse' : ''
+                      className={`flex items-start gap-3 ${
+                        msg.role === 'user' ? 'flex-row-reverse' : ''
                       }`}
                     >
                       <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                           msg.role === 'assistant'
-                            ? 'bg-ai-accent text-white'
-                            : 'bg-neutral-200 text-neutral-700'
+                            ? 'bg-accent-purple/20 text-accent-purple'
+                            : 'bg-dark-elevated text-zinc-400'
                         }`}
                       >
                         {msg.role === 'assistant' ? (
@@ -1954,20 +1975,20 @@ export default function PaperReadingPage() {
                         )}
                       </div>
                       <div
-                        className={`p-3 rounded-lg max-w-[85%] ${
+                        className={`p-3 rounded-xl max-w-[85%] ${
                           msg.role === 'user'
-                            ? 'bg-primary-500 text-white rounded-br-none'
-                            : 'bg-ai-bg text-neutral-900 rounded-bl-none'
+                            ? 'bg-accent-blue text-white rounded-br-sm'
+                            : 'bg-dark-elevated text-zinc-200 rounded-bl-sm border border-dark-border-subtle'
                         }`}
                       >
                         {msg.role === 'assistant' && msg.content === '' && chatLoading && idx === chatMessages.length - 1 ? (
-                          <div className="flex items-center space-x-1.5 py-1">
-                            <span className="w-2 h-2 bg-neutral-400 rounded-full animate-pulse" style={{ animationDelay: '0s' }}></span>
-                            <span className="w-2 h-2 bg-neutral-400 rounded-full animate-pulse" style={{ animationDelay: '0.2s' }}></span>
-                            <span className="w-2 h-2 bg-neutral-400 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></span>
+                          <div className="flex items-center gap-1.5 py-1">
+                            <span className="w-1.5 h-1.5 bg-zinc-500 rounded-full animate-pulse" style={{ animationDelay: '0s' }}></span>
+                            <span className="w-1.5 h-1.5 bg-zinc-500 rounded-full animate-pulse" style={{ animationDelay: '0.2s' }}></span>
+                            <span className="w-1.5 h-1.5 bg-zinc-500 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></span>
                           </div>
                         ) : (
-                          <p className="text-small whitespace-pre-wrap">{msg.content}</p>
+                          <p className="text-xs whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                         )}
                       </div>
                     </div>
@@ -1987,10 +2008,10 @@ export default function PaperReadingPage() {
               )}
 
               {/* Input box */}
-              <div className={`border-t border-neutral-200 p-4 shrink-0 ${
+              <div className={`border-t border-dark-border-subtle p-4 shrink-0 ${
                 chatCollapsed ? 'hidden' : 'block'
               }`}>
-                <form onSubmit={handleAskQuestion} className="flex space-x-2">
+                <form onSubmit={handleAskQuestion} className="flex gap-2">
                   <input
                     type="text"
                     value={question}
@@ -2000,15 +2021,15 @@ export default function PaperReadingPage() {
                         ? (selectedNode ? "Ask about this section..." : "Ask about the whole paper...")
                         : (selectedNode ? "Generate ideas based on this concept..." : "Generate innovative ideas...")
                     }
-                    className="flex-1 px-3 py-2 border border-neutral-300 rounded-md text-small focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                    className="flex-1 px-4 py-2.5 bg-dark-elevated border border-dark-border-subtle rounded-xl text-sm text-zinc-200 placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 focus:border-accent-blue/50 transition-all duration-200"
                   />
                   <button
                     type="submit"
                     disabled={chatLoading || !question.trim()}
-                    className={`flex items-center justify-center gap-1.5 px-4 py-2 text-white rounded-md text-small font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 px-4 py-2.5 text-white rounded-xl text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 ${
                       chatMode === 'qa'
-                        ? 'bg-primary-500 hover:bg-primary-600'
-                        : 'bg-purple-500 hover:bg-purple-600'
+                        ? 'bg-accent-blue hover:bg-accent-blue/90'
+                        : 'bg-accent-purple hover:bg-accent-purple/90'
                     }`}
                   >
                     {chatLoading ? 'Thinking...' : (chatMode === 'qa' ? 'Send' : 'Generate')}

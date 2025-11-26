@@ -154,6 +154,7 @@ export const api = {
 // 类型定义
 export interface User {
   id: string;
+  user_id?: string;  // Cookie-based user ID
   email?: string;
   full_name?: string;
   avatar_url?: string;
