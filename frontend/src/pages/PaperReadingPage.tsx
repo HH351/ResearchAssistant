@@ -404,7 +404,7 @@ export default function PaperReadingPage() {
       }
 
       const isAbsoluteHttpUrl = /^https?:/i.test(pdfUrl);
-      const isDirectDownload = pdfSourceType === 'remote' && isAbsoluteHttpUrl;
+      const isDirectDownload = isAbsoluteHttpUrl && !pdfProxyFallbackUsed && pdfSourceType !== 'local';
       setPdfLoading(true);
       setPdfError(null);
       setPdfLoadingProgress(0);
@@ -424,6 +424,17 @@ export default function PaperReadingPage() {
         }
 
         const response = await fetch(pdfUrl, fetchOptions);
+
+        // If remote fetch fails (CORS/redirect) and we haven't tried proxy, switch to proxy once
+        if (isDirectDownload && (!response.ok || response.type === 'opaqueredirect')) {
+          if (id) {
+            setPdfLoadingStatus('连接受限，切换代理加载...');
+            setPdfProxyFallbackUsed(true);
+            setPdfUrl(`${API_BASE_URL}/papers/${id}/pdf`);
+            setPdfSourceType('local');
+            return;
+          }
+        }
 
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -524,9 +535,9 @@ export default function PaperReadingPage() {
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to load PDF:', error);
-          // If direct download fails due to CORS, fall back to proxy endpoint once
-          const isCorsFailure = isDirectDownload && !pdfProxyFallbackUsed;
-          if (isCorsFailure && id) {
+          // If direct download fails due to CORS/redirect, fall back to proxy endpoint once
+          const shouldFallback = isAbsoluteHttpUrl && !pdfProxyFallbackUsed;
+          if (shouldFallback && id) {
             setPdfLoadingStatus('连接受限，切换代理加载...');
             setPdfProxyFallbackUsed(true);
             setPdfUrl(`${API_BASE_URL}/papers/${id}/pdf`);
@@ -801,6 +812,7 @@ export default function PaperReadingPage() {
   const ideaPollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ideaPollingActiveRef = useRef(false);
   const ideaProgressKeyRef = useRef<string | null>(null);
+  const ideaErrorCountRef = useRef(0);
 
   // Idea progress history state
   const [ideaProgressHistory, setIdeaProgressHistory] = useState<IdeaProgressEntry[]>([]);
@@ -1508,6 +1520,8 @@ export default function PaperReadingPage() {
     try {
       const status = await ideaAPI.getTaskStatus(ideaTaskId);
       const normalizedStatus = normalizeIdeaStatus(status.status);
+      // reset consecutive error counter on success
+      ideaErrorCountRef.current = 0;
       const normalized = { ...status, status: normalizedStatus };
       console.log('[Idea Polling] API Response:', JSON.stringify(normalized, null, 2));
       setIdeaTaskStatus(normalized);
@@ -1582,14 +1596,28 @@ export default function PaperReadingPage() {
 
     } catch (error) {
       console.error('Error polling idea task status:', error);
-      setIdeaPolling(false);
-      ideaPollingActiveRef.current = false;
-      // Add error to history
+      ideaErrorCountRef.current += 1;
+      const attempt = ideaErrorCountRef.current;
+      const message = error instanceof Error ? error.message : '未知错误';
+      // Add error to history (with attempt count)
       setIdeaProgressHistory(prev => [...prev, {
         timestamp: Date.now(),
         status: 'error',
-        progress: `❌ 轮询错误: ${error instanceof Error ? error.message : '未知错误'}`
+        progress: `❌ 轮询错误(${attempt}): ${message}`
       }]);
+
+      // If transient error (<3 attempts), keep polling with backoff
+      if (attempt < 3) {
+        setIdeaPollingInterval(prev => Math.min(prev * 2, 20000));
+        // keep polling active
+        setIdeaPolling(true);
+        ideaPollingActiveRef.current = true;
+      } else {
+        // Give up after several errors
+        setIdeaPolling(false);
+        ideaPollingActiveRef.current = false;
+        setAwaitingFeedback(false);
+      }
     }
   };
 
@@ -2650,6 +2678,66 @@ export default function PaperReadingPage() {
                         </div>
                       );
                     })}
+
+                    {/* Fallback feedback card: ensure feedback UI shows even if stage grouping misses */}
+                    {awaitingFeedback && (
+                      <div className="mt-3 bg-dark-elevated border border-yellow-500/30 rounded-xl p-3 space-y-3">
+                        {currentIdeas && (
+                          <div className="bg-gradient-to-br from-accent-purple/10 to-accent-blue/10 rounded-lg p-3 border border-accent-purple/20">
+                            <div className="flex items-center gap-2 mb-2">
+                              <Lightbulb className="w-3.5 h-3.5 text-accent-purple" />
+                              <span className="text-[10px] font-medium text-zinc-300">当前生成的想法</span>
+                            </div>
+                            <div className="text-xs text-zinc-400 whitespace-pre-wrap leading-relaxed max-h-[200px] overflow-y-auto">
+                              {currentIdeas}
+                            </div>
+                          </div>
+                        )}
+                        <div className="bg-dark-base rounded-lg p-3 border border-yellow-500/20">
+                          <div className="flex items-center gap-2 mb-2">
+                            <MessageCircle className="w-3.5 h-3.5 text-yellow-400" />
+                            <span className="text-[10px] font-medium text-yellow-400">请提供您的反馈</span>
+                          </div>
+                          <p className="text-[10px] text-zinc-500 mb-2">
+                            输入反馈来引导改进方向，或点击"跳过"继续
+                          </p>
+                          <textarea
+                            value={feedbackInput}
+                            onChange={(e) => setFeedbackInput(e.target.value)}
+                            placeholder="输入您的反馈意见..."
+                            className="w-full bg-dark-elevated border border-dark-border-subtle rounded-lg px-2.5 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-yellow-500/50 resize-none"
+                            rows={2}
+                            disabled={feedbackLoading}
+                          />
+                          <div className="flex items-center gap-2 mt-2">
+                            <button
+                              onClick={() => handleFeedbackSubmit(feedbackInput)}
+                              disabled={feedbackLoading}
+                              className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 bg-accent-purple hover:bg-accent-purple/80 text-white rounded-lg text-[10px] font-medium transition-colors disabled:opacity-50"
+                            >
+                              {feedbackLoading ? (
+                                <>
+                                  <RefreshCw className="w-3 h-3 animate-spin" />
+                                  <span>提交中...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Send className="w-3 h-3" />
+                                  <span>提交反馈</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              onClick={() => handleFeedbackSubmit('')}
+                              disabled={feedbackLoading}
+                              className="px-2.5 py-1.5 bg-dark-elevated hover:bg-dark-hover text-zinc-400 rounded-lg text-[10px] font-medium transition-colors border border-dark-border-subtle disabled:opacity-50"
+                            >
+                              跳过
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* 轮询指示器 */}
                     {ideaPolling && (
