@@ -32,6 +32,8 @@ import {
   User,
   Bot,
   Loader2,
+  RefreshCw,
+  Send,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -217,6 +219,144 @@ const extractBoundingBoxes = (boxData: any, fallbackPage?: number): ParsedBoundi
   }
 
   return [];
+};
+
+// === 想法生成阶段类型和辅助函数（组件外部定义以避免依赖问题）===
+interface IdeaProgressEntry {
+  timestamp: number;
+  status: string;
+  progress: string;
+  ideas?: string;
+}
+
+type StageId = 'init' | 'literature' | 'generation' | 'refinement' | 'complete';
+
+interface ProgressStage {
+  id: StageId;
+  name: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'awaiting_feedback';
+  messages: IdeaProgressEntry[];
+  startTime?: number;
+  endTime?: number;
+}
+
+// 阶段配置
+const STAGE_CONFIG: Record<StageId, { name: string; order: number }> = {
+  init: { name: '初始化', order: 0 },
+  literature: { name: '文献调研', order: 1 },
+  generation: { name: '想法生成', order: 2 },
+  refinement: { name: '想法优化', order: 3 },
+  complete: { name: '完成', order: 4 },
+};
+
+// 阶段关键词映射（用于解析进度消息）
+const STAGE_KEYWORDS: Record<StageId, string[]> = {
+  init: ['任务已提交', '开始处理', 'Task submitted', '约束条件', 'pending', '初始化'],
+  literature: ['文献', 'literature', '调研', '搜索相关论文', 'gathering', 'scholar', '论文检索'],
+  generation: ['生成想法', '分析', 'generating', 'idea', '研究方向', '创新点', 'brainstorm'],
+  refinement: ['优化', '反馈', 'refinement', 'feedback', 'refin', '迭代', '改进'],
+  complete: ['完成', 'completed', '生成完成', '最终', 'final'],
+};
+
+// 进度消息中文翻译映射
+const PROGRESS_TRANSLATIONS: Record<string, string> = {
+  'Starting literature gathering': '正在收集相关文献...',
+  'Generating initial ideas': '正在生成初步想法...',
+  'Refining ideas based on feedback': '根据反馈优化想法中...',
+  'Literature gathering completed': '文献调研完成',
+  'Idea generation in progress': '想法生成中...',
+  'Awaiting user feedback': '等待用户反馈...',
+  'Processing feedback': '正在处理反馈...',
+  'Finalizing ideas': '正在完善想法...',
+};
+
+// 解析进度消息归属阶段
+const parseProgressToStage = (progress: string): StageId => {
+  const lowerProgress = progress.toLowerCase();
+  for (const [stageId, keywords] of Object.entries(STAGE_KEYWORDS) as [StageId, string[]][]) {
+    if (keywords.some(kw => lowerProgress.includes(kw.toLowerCase()))) {
+      return stageId;
+    }
+  }
+  return 'generation'; // 默认归类到"想法生成"阶段
+};
+
+// 翻译进度消息
+const translateProgress = (progress: string): string => {
+  // 先尝试精确匹配
+  if (PROGRESS_TRANSLATIONS[progress]) {
+    return PROGRESS_TRANSLATIONS[progress];
+  }
+  // 再尝试部分匹配
+  for (const [en, zh] of Object.entries(PROGRESS_TRANSLATIONS)) {
+    if (progress.toLowerCase().includes(en.toLowerCase())) {
+      return progress.replace(new RegExp(en, 'i'), zh);
+    }
+  }
+  return progress;
+};
+
+// 将进度历史按阶段分组
+const groupProgressByStages = (history: IdeaProgressEntry[]): ProgressStage[] => {
+  const stagesMap: Record<StageId, ProgressStage> = {
+    init: { id: 'init', name: STAGE_CONFIG.init.name, status: 'pending', messages: [] },
+    literature: { id: 'literature', name: STAGE_CONFIG.literature.name, status: 'pending', messages: [] },
+    generation: { id: 'generation', name: STAGE_CONFIG.generation.name, status: 'pending', messages: [] },
+    refinement: { id: 'refinement', name: STAGE_CONFIG.refinement.name, status: 'pending', messages: [] },
+    complete: { id: 'complete', name: STAGE_CONFIG.complete.name, status: 'pending', messages: [] },
+  };
+
+  let currentStageId: StageId = 'init';
+
+  history.forEach(entry => {
+    const stageId = parseProgressToStage(entry.progress);
+    currentStageId = stageId;
+    stagesMap[stageId].messages.push(entry);
+
+    // 更新阶段时间
+    if (!stagesMap[stageId].startTime) {
+      stagesMap[stageId].startTime = entry.timestamp;
+    }
+    stagesMap[stageId].endTime = entry.timestamp;
+
+    // 根据消息状态更新阶段状态
+    if (entry.status === 'completed' && stageId === 'complete') {
+      stagesMap[stageId].status = 'completed';
+    } else if (entry.status === 'failed' || entry.status === 'error') {
+      stagesMap[stageId].status = 'failed';
+    } else if (entry.status === 'awaiting_feedback') {
+      stagesMap[stageId].status = 'awaiting_feedback';
+    } else if (entry.status === 'running' || stagesMap[stageId].messages.length > 0) {
+      stagesMap[stageId].status = 'running';
+    }
+  });
+
+  // 设置已完成阶段的状态
+  const stageOrder: StageId[] = ['init', 'literature', 'generation', 'refinement', 'complete'];
+  let reachedCurrent = false;
+  for (const stageId of stageOrder) {
+    if (stagesMap[stageId].messages.length > 0) {
+      if (!reachedCurrent && stageId !== currentStageId) {
+        stagesMap[stageId].status = 'completed';
+      }
+      reachedCurrent = stageId === currentStageId;
+    }
+  }
+
+  return stageOrder.map(id => stagesMap[id]);
+};
+
+// 计算整体进度百分比
+const calculateOverallProgress = (stages: ProgressStage[]): number => {
+  const completedStages = stages.filter(s => s.status === 'completed').length;
+  const runningStages = stages.filter(s => s.status === 'running' || s.status === 'awaiting_feedback').length;
+  const totalStages = stages.length;
+  return Math.round(((completedStages + runningStages * 0.5) / totalStages) * 100);
+};
+
+// 获取当前活动阶段
+const getCurrentStage = (stages: ProgressStage[]): ProgressStage | null => {
+  return stages.find(s => s.status === 'running' || s.status === 'awaiting_feedback') || null;
 };
 
 export default function PaperReadingPage() {
@@ -659,6 +799,50 @@ export default function PaperReadingPage() {
   const [ideaPolling, setIdeaPolling] = useState(false);
   const [ideaPollingInterval, setIdeaPollingInterval] = useState(2000);
   const ideaPollingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ideaPollingActiveRef = useRef(false);
+  const ideaProgressKeyRef = useRef<string | null>(null);
+
+  // Idea progress history state
+  const [ideaProgressHistory, setIdeaProgressHistory] = useState<IdeaProgressEntry[]>([]);
+  const [currentIdeas, setCurrentIdeas] = useState<string | null>(null);
+  const [awaitingFeedback, setAwaitingFeedback] = useState(false);
+  const [feedbackInput, setFeedbackInput] = useState('');
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+
+  // 阶段卡片折叠状态
+  const [collapsedStages, setCollapsedStages] = useState<Set<StageId>>(new Set());
+
+  // 当等待反馈时，自动展开refinement阶段
+  useEffect(() => {
+    if (awaitingFeedback) {
+      setCollapsedStages(prev => {
+        if (prev.has('refinement')) {
+          const next = new Set(prev);
+          next.delete('refinement');
+          return next;
+        }
+        return prev;
+      });
+    }
+  }, [awaitingFeedback]);
+
+  // 切换阶段折叠状态
+  const toggleStageCollapse = (stageId: StageId) => {
+    setCollapsedStages(prev => {
+      const next = new Set(prev);
+      if (next.has(stageId)) {
+        next.delete(stageId);
+      } else {
+        next.add(stageId);
+      }
+      return next;
+    });
+  };
+
+  // 计算分组后的阶段（使用 useMemo 优化）
+  const progressStages = useMemo(() => groupProgressByStages(ideaProgressHistory), [ideaProgressHistory]);
+  const overallProgress = useMemo(() => calculateOverallProgress(progressStages), [progressStages]);
+  const currentStage = useMemo(() => getCurrentStage(progressStages), [progressStages]);
 
   // Summary state
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -1076,22 +1260,36 @@ export default function PaperReadingPage() {
     }
   }, [currentSessionId, loadChatHistory]);
 
-  // Idea task polling effect
+  // Keep a ref of polling activity to avoid stale closures
   useEffect(() => {
-    if (ideaTaskId && ideaPolling) {
-      const timeoutId = setTimeout(() => {
-        pollIdeaTaskStatus();
-      }, ideaPollingInterval);
+    ideaPollingActiveRef.current = ideaPolling;
+  }, [ideaPolling]);
 
-      ideaPollingTimeoutRef.current = timeoutId;
+  // Idea task polling effect (self-scheduling even if interval doesn't change)
+  useEffect(() => {
+    if (!ideaTaskId || !ideaPolling) return;
 
-      return () => {
+    const run = async () => {
+      await pollIdeaTaskStatus();
+
+      // schedule next poll if still active
+      if (ideaPollingActiveRef.current) {
         if (ideaPollingTimeoutRef.current) {
           clearTimeout(ideaPollingTimeoutRef.current);
         }
-      };
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        ideaPollingTimeoutRef.current = setTimeout(run, ideaPollingInterval);
+      }
+    };
+
+    // kick off first poll
+    ideaPollingTimeoutRef.current = setTimeout(run, ideaPollingInterval);
+
+    return () => {
+      if (ideaPollingTimeoutRef.current) {
+        clearTimeout(ideaPollingTimeoutRef.current);
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ideaTaskId, ideaPolling, ideaPollingInterval]);
 
   // Handle highlight click
@@ -1182,8 +1380,20 @@ export default function PaperReadingPage() {
     // Handle idea generation mode differently
     if (chatMode === 'idea') {
       setChatLoading(true);
-      const userMessage = { role: 'user', content: currentQuestion };
-      setChatMessages(prev => [...prev, userMessage, { role: 'assistant', content: '🔄 正在提交想法生成任务...' }]);
+
+      // Reset all idea-related state for new task
+      setIdeaProgressHistory([]);
+      setCurrentIdeas(null);
+      setAwaitingFeedback(false);
+      setFeedbackInput('');
+      ideaProgressKeyRef.current = null;
+
+      // Add initial progress entry
+      setIdeaProgressHistory([{
+        timestamp: Date.now(),
+        status: 'pending',
+        progress: `📝 约束条件: ${currentQuestion || '无'}`
+      }]);
 
       try {
         // Submit task to Idea API
@@ -1194,25 +1404,27 @@ export default function PaperReadingPage() {
 
         setIdeaTaskId(response.task_id);
         setIdeaPolling(true);
+        ideaPollingActiveRef.current = true;
         setIdeaPollingInterval(2000);
 
-        setChatMessages(prev => {
-          const lastMessage = prev[prev.length - 1];
-          if (lastMessage && lastMessage.role === 'assistant') {
-            return [...prev.slice(0, -1), { ...lastMessage, content: `✅ 任务已提交 (ID: ${response.task_id})\n🔄 正在生成研究想法...` }];
-          }
-          return prev;
-        });
+        // Add task submitted to history
+        setIdeaProgressHistory(prev => [...prev, {
+          timestamp: Date.now(),
+          status: 'running',
+          progress: `✅ 任务已提交 (ID: ${response.task_id})`
+        }]);
+
+        toast.success('想法生成任务已提交');
 
       } catch (error) {
         console.error('Error generating ideas:', error);
-        setChatMessages(prev => {
-          const lastMessage = prev[prev.length - 1];
-          if (lastMessage && lastMessage.role === 'assistant') {
-            return [...prev.slice(0, -1), { ...lastMessage, content: `❌ 错误: ${error instanceof Error ? error.message : '提交任务失败'}` }];
-          }
-          return prev;
-        });
+        // Add error to history
+        setIdeaProgressHistory(prev => [...prev, {
+          timestamp: Date.now(),
+          status: 'error',
+          progress: `❌ 提交失败: ${error instanceof Error ? error.message : '未知错误'}`
+        }]);
+        toast.error(`提交任务失败: ${error instanceof Error ? error.message : '未知错误'}`);
       } finally {
         setChatLoading(false);
       }
@@ -1289,55 +1501,76 @@ export default function PaperReadingPage() {
     }
   };
 
-  // Idea task polling logic
+  // Idea task polling logic (refactored to accumulate history)
   const pollIdeaTaskStatus = async () => {
     if (!ideaTaskId) return;
 
     try {
       const status = await ideaAPI.getTaskStatus(ideaTaskId);
+      console.log('[Idea Polling] API Response:', JSON.stringify(status, null, 2));
       setIdeaTaskStatus(status);
 
-      // Update chat messages with progress
-      setChatMessages(prev => {
-        const lastMessage = prev[prev.length - 1];
-        if (lastMessage && lastMessage.role === 'assistant') {
-          let content = `✅ 任务已提交 (ID: ${ideaTaskId})\n`;
-
-          if (status.status === 'pending') {
-            content += '⏳ 等待处理...';
-          } else if (status.status === 'running') {
-            content += '🔄 正在生成研究想法...\n';
-            if (status.current_progress) {
-              content += `📊 ${status.current_progress}`;
-            }
-          } else if (status.status === 'completed' && status.current_ideas) {
-            content = `✅ 生成完成！\n\n${status.current_ideas}`;
-          } else if (status.status === 'failed') {
-            content = `❌ 生成失败\n${status.message || '未知错误'}`;
-          } else if (status.status === 'awaiting_feedback') {
-            content += '💬 等待反馈...\n';
-            if (status.current_ideas) {
-              content += `\n当前想法：\n${status.current_ideas}`;
-            }
+      // Accumulate progress history (deduplicate by status+message)
+      const progressMsg = status.current_progress || `状态: ${status.status}`;
+      const progressKey = `${status.status}|${progressMsg}`;
+      if (progressKey !== ideaProgressKeyRef.current) {
+        ideaProgressKeyRef.current = progressKey;
+        console.log('[Idea Polling] Adding new progress:', progressMsg);
+        setIdeaProgressHistory(prev => [
+          ...prev,
+          {
+            timestamp: Date.now(),
+            status: status.status,
+            progress: progressMsg,
+            ideas: status.current_ideas
           }
+        ]);
+      }
 
-          return [...prev.slice(0, -1), { ...lastMessage, content }];
-        }
-        return prev;
-      });
+      // Always check and update status even if progress message is same
+      // (status might change from 'running' to 'awaiting_feedback' without progress change)
+      console.log('[Idea Polling] Status:', status.status);
+
+      // Update current ideas for display
+      if (status.current_ideas) {
+        setCurrentIdeas(status.current_ideas);
+      }
 
       // Stop polling if completed or failed
       if (status.status === 'completed' || status.status === 'failed') {
         setIdeaPolling(false);
-        if (ideaPollingTimeoutRef.current) {
-          clearTimeout(ideaPollingTimeoutRef.current);
-        }
+        setAwaitingFeedback(false);
+        ideaPollingActiveRef.current = false;
+        // Add final status to history
+        setIdeaProgressHistory(prev => [...prev, {
+          timestamp: Date.now(),
+          status: status.status,
+          progress: status.status === 'completed' ? '✅ 想法生成完成' : `❌ ${status.message || '生成失败'}`,
+          ideas: status.current_ideas
+        }]);
         return;
       }
 
-      // Pause polling if awaiting_feedback
+      // Pause polling and show feedback UI if awaiting_feedback
       if (status.status === 'awaiting_feedback') {
+        console.log('[Idea Polling] Status is awaiting_feedback! Pausing polling and showing feedback UI');
+        console.log('[Idea Polling] Current ideas:', status.current_ideas?.slice(0, 200));
         setIdeaPolling(false);
+        ideaPollingActiveRef.current = false;
+        setAwaitingFeedback(true);
+        // Add awaiting feedback status to history
+        setIdeaProgressHistory(prev => {
+          const lastEntry = prev[prev.length - 1];
+          if (!lastEntry || lastEntry.status !== 'awaiting_feedback') {
+            return [...prev, {
+              timestamp: Date.now(),
+              status: 'awaiting_feedback',
+              progress: '💬 请提供您的反馈意见',
+              ideas: status.current_ideas
+            }];
+          }
+          return prev;
+        });
         return;
       }
 
@@ -1348,6 +1581,13 @@ export default function PaperReadingPage() {
     } catch (error) {
       console.error('Error polling idea task status:', error);
       setIdeaPolling(false);
+      ideaPollingActiveRef.current = false;
+      // Add error to history
+      setIdeaProgressHistory(prev => [...prev, {
+        timestamp: Date.now(),
+        status: 'error',
+        progress: `❌ 轮询错误: ${error instanceof Error ? error.message : '未知错误'}`
+      }]);
     }
   };
 
@@ -1362,6 +1602,65 @@ export default function PaperReadingPage() {
       return 20000;
     } else {
       return 30000;
+    }
+  };
+
+  // Handle feedback submission for idea generation
+  const handleFeedbackSubmit = async (feedbackContent: string) => {
+    if (!ideaTaskId || feedbackLoading) return;
+
+    setFeedbackLoading(true);
+    try {
+      // Add feedback submission to history
+      setIdeaProgressHistory(prev => [...prev, {
+        timestamp: Date.now(),
+        status: 'feedback_submitted',
+        progress: feedbackContent ? `📝 已提交反馈: ${feedbackContent.slice(0, 50)}${feedbackContent.length > 50 ? '...' : ''}` : '⏭️ 跳过反馈'
+      }]);
+
+      await ideaAPI.submitFeedback(ideaTaskId, {
+        content: feedbackContent
+      });
+
+      // Resume polling after successful feedback submission
+      setAwaitingFeedback(false);
+      setFeedbackInput('');
+      setIdeaPolling(true);
+      ideaPollingActiveRef.current = true;
+      setIdeaPollingInterval(2000); // Reset polling interval
+
+      toast.success('反馈已提交，继续生成想法...');
+    } catch (error) {
+      console.error('Error submitting feedback:', error);
+      toast.error(`提交反馈失败: ${error instanceof Error ? error.message : '未知错误'}`);
+      // Add error to history
+      setIdeaProgressHistory(prev => [...prev, {
+        timestamp: Date.now(),
+        status: 'error',
+        progress: `❌ 反馈提交失败: ${error instanceof Error ? error.message : '未知错误'}`
+      }]);
+    } finally {
+      setFeedbackLoading(false);
+    }
+  };
+
+  // Format timestamp for progress history display
+  const formatProgressTime = (timestamp: number): string => {
+    const date = new Date(timestamp);
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+
+  // Get status icon for progress entry
+  const getProgressStatusIcon = (status: string): string => {
+    switch (status) {
+      case 'pending': return '⏳';
+      case 'running': return '🔄';
+      case 'awaiting_feedback': return '💬';
+      case 'feedback_submitted': return '📝';
+      case 'completed': return '✅';
+      case 'failed': return '❌';
+      case 'error': return '⚠️';
+      default: return '📊';
     }
   };
 
@@ -2086,12 +2385,266 @@ export default function PaperReadingPage() {
                   chatCollapsed ? 'hidden' : 'block'
                 }`}
               >
-                {chatMessages.length === 0 ? (
+                {/* Idea mode: Progress history display - 卡片式布局 */}
+                {chatMode === 'idea' && ideaProgressHistory.length > 0 ? (
+                  <div className="space-y-3">
+                    {/* 整体进度条 */}
+                    <div className="bg-dark-elevated rounded-xl p-3 border border-dark-border-subtle">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-medium text-zinc-300">📊 想法生成进度</span>
+                        <span className="text-xs text-zinc-500">{overallProgress}%</span>
+                      </div>
+                      <div className="h-1.5 bg-dark-base rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-accent-purple to-accent-blue rounded-full transition-all duration-500"
+                          style={{ width: `${overallProgress}%` }}
+                        />
+                      </div>
+                      {currentStage && (
+                        <div className="mt-2 text-[10px] text-zinc-500">
+                          当前阶段：<span className="text-accent-purple">{currentStage.name}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 阶段卡片列表 */}
+                    {progressStages.map((stage) => {
+                      // 只显示有消息的阶段或待执行状态
+                      if (stage.messages.length === 0 && stage.status === 'pending') {
+                        // 显示待执行阶段的简化卡片
+                        return (
+                          <div
+                            key={stage.id}
+                            className="bg-dark-elevated/50 rounded-xl border border-dark-border-subtle/50 overflow-hidden"
+                          >
+                            <div className="px-3 py-2.5 flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm">⏳</span>
+                                <span className="text-xs text-zinc-500">{stage.name}</span>
+                              </div>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-700/30 text-zinc-500">
+                                待执行
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (stage.messages.length === 0) return null;
+
+                      const isRefinementWithFeedback = stage.id === 'refinement' && awaitingFeedback;
+                      // 等待反馈时强制展开refinement阶段
+                      const isCollapsed = collapsedStages.has(stage.id) && !isRefinementWithFeedback;
+                      const isActive = stage.status === 'running' || stage.status === 'awaiting_feedback';
+
+                      // 获取阶段状态图标和颜色
+                      const getStageIcon = () => {
+                        switch (stage.status) {
+                          case 'completed': return '✅';
+                          case 'failed': return '❌';
+                          case 'awaiting_feedback': return '💬';
+                          case 'running': return '🔄';
+                          default: return '⏳';
+                        }
+                      };
+
+                      const getStageStatusColor = () => {
+                        switch (stage.status) {
+                          case 'completed': return 'bg-green-500/20 text-green-400';
+                          case 'failed': return 'bg-red-500/20 text-red-400';
+                          case 'awaiting_feedback': return 'bg-yellow-500/20 text-yellow-400';
+                          case 'running': return 'bg-blue-500/20 text-blue-400';
+                          default: return 'bg-zinc-700/30 text-zinc-500';
+                        }
+                      };
+
+                      const getStageStatusText = () => {
+                        switch (stage.status) {
+                          case 'completed': return '已完成';
+                          case 'failed': return '失败';
+                          case 'awaiting_feedback': return '等待反馈';
+                          case 'running': return '进行中';
+                          default: return '待执行';
+                        }
+                      };
+
+                      // 格式化相对时间
+                      const formatRelativeTime = (timestamp?: number) => {
+                        if (!timestamp) return '';
+                        const diff = Date.now() - timestamp;
+                        if (diff < 60000) return `${Math.floor(diff / 1000)}秒前`;
+                        if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`;
+                        return formatProgressTime(timestamp);
+                      };
+
+                      return (
+                        <div
+                          key={stage.id}
+                          className={`rounded-xl border overflow-hidden transition-all duration-200 ${
+                            isActive
+                              ? 'bg-dark-elevated border-accent-purple/30'
+                              : 'bg-dark-elevated border-dark-border-subtle'
+                          }`}
+                        >
+                          {/* 卡片头部 - 可点击折叠 */}
+                          <div
+                            onClick={() => toggleStageCollapse(stage.id)}
+                            className="px-3 py-2.5 flex items-center justify-between cursor-pointer hover:bg-dark-hover/50 transition-colors"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm">{getStageIcon()}</span>
+                              <span className={`text-xs font-medium ${isActive ? 'text-zinc-200' : 'text-zinc-400'}`}>
+                                {stage.name}
+                              </span>
+                              {stage.endTime && (
+                                <span className="text-[10px] text-zinc-600">
+                                  • {formatRelativeTime(stage.endTime)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded ${getStageStatusColor()}`}>
+                                {getStageStatusText()}
+                              </span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 text-zinc-500 transition-transform duration-200 ${
+                                  isCollapsed ? '' : 'rotate-180'
+                                }`}
+                              />
+                            </div>
+                          </div>
+
+                          {/* 卡片内容 - 可折叠 */}
+                          <div
+                            className={`overflow-hidden transition-all duration-300 ${
+                              isCollapsed ? 'max-h-0 opacity-0' : 'max-h-[600px] opacity-100'
+                            }`}
+                          >
+                            <div className="px-3 pb-3 space-y-2">
+                              {/* 阶段内的消息列表 */}
+                              {stage.messages.map((entry, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex items-start gap-2 pl-2 border-l-2 border-dark-border-subtle"
+                                >
+                                  <div className="flex-1 py-1">
+                                    <div className="flex items-center gap-2 mb-0.5">
+                                      <span className="text-[10px] text-zinc-600">
+                                        {formatProgressTime(entry.timestamp)}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                                      {translateProgress(entry.progress)}
+                                    </p>
+                                  </div>
+                                </div>
+                              ))}
+
+                              {/* 想法优化阶段：显示当前想法和反馈输入 */}
+                              {isRefinementWithFeedback && (
+                                <>
+                                  {/* 当前想法展示（如果有） */}
+                                  {currentIdeas && (
+                                    <div className="bg-gradient-to-br from-accent-purple/10 to-accent-blue/10 rounded-lg p-3 border border-accent-purple/20 mt-2">
+                                      <div className="flex items-center gap-2 mb-2">
+                                        <Lightbulb className="w-3.5 h-3.5 text-accent-purple" />
+                                        <span className="text-[10px] font-medium text-zinc-300">当前生成的想法</span>
+                                      </div>
+                                      <div className="text-xs text-zinc-400 whitespace-pre-wrap leading-relaxed max-h-[200px] overflow-y-auto">
+                                        {currentIdeas}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* 反馈输入框 */}
+                                  <div className="bg-dark-base rounded-lg p-3 border border-yellow-500/20 mt-2">
+                                    <div className="flex items-center gap-2 mb-2">
+                                      <MessageCircle className="w-3.5 h-3.5 text-yellow-400" />
+                                      <span className="text-[10px] font-medium text-yellow-400">请提供您的反馈</span>
+                                    </div>
+                                    <p className="text-[10px] text-zinc-500 mb-2">
+                                      输入反馈来引导改进方向，或点击"跳过"继续
+                                    </p>
+                                    <textarea
+                                      value={feedbackInput}
+                                      onChange={(e) => setFeedbackInput(e.target.value)}
+                                      placeholder="输入您的反馈意见..."
+                                      className="w-full bg-dark-elevated border border-dark-border-subtle rounded-lg px-2.5 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-yellow-500/50 resize-none"
+                                      rows={2}
+                                      disabled={feedbackLoading}
+                                    />
+                                    <div className="flex items-center gap-2 mt-2">
+                                      <button
+                                        onClick={() => handleFeedbackSubmit(feedbackInput)}
+                                        disabled={feedbackLoading}
+                                        className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 bg-accent-purple hover:bg-accent-purple/80 text-white rounded-lg text-[10px] font-medium transition-colors disabled:opacity-50"
+                                      >
+                                        {feedbackLoading ? (
+                                          <>
+                                            <RefreshCw className="w-3 h-3 animate-spin" />
+                                            <span>提交中...</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Send className="w-3 h-3" />
+                                            <span>提交反馈</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        onClick={() => handleFeedbackSubmit('')}
+                                        disabled={feedbackLoading}
+                                        className="px-2.5 py-1.5 bg-dark-elevated hover:bg-dark-hover text-zinc-400 rounded-lg text-[10px] font-medium transition-colors border border-dark-border-subtle disabled:opacity-50"
+                                      >
+                                        跳过
+                                      </button>
+                                    </div>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* 轮询指示器 */}
+                    {ideaPolling && (
+                      <div className="flex items-center gap-2 px-3 py-2 bg-dark-elevated/50 rounded-lg border border-dark-border-subtle">
+                        <div className="flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 bg-accent-purple rounded-full animate-pulse" style={{ animationDelay: '0s' }}></span>
+                          <span className="w-1.5 h-1.5 bg-accent-purple rounded-full animate-pulse" style={{ animationDelay: '0.2s' }}></span>
+                          <span className="w-1.5 h-1.5 bg-accent-purple rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></span>
+                        </div>
+                        <span className="text-[10px] text-zinc-500">正在生成中...</span>
+                      </div>
+                    )}
+
+                    {/* 完成阶段：显示最终想法 */}
+                    {ideaTaskStatus?.status === 'completed' && currentIdeas && !awaitingFeedback && (
+                      <div className="bg-gradient-to-br from-accent-purple/10 to-accent-blue/10 rounded-xl p-4 border border-accent-purple/20">
+                        <div className="flex items-center gap-2 mb-3">
+                          <Lightbulb className="w-4 h-4 text-accent-purple" />
+                          <span className="text-xs font-medium text-zinc-200">🎉 最终生成的想法</span>
+                        </div>
+                        <div className="text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed max-h-[300px] overflow-y-auto">
+                          {currentIdeas}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : chatMessages.length === 0 && chatMode !== 'idea' ? (
                   <div className="h-full flex items-center justify-center">
                     <p className="text-xs text-zinc-600">
                       {chatMode === 'qa'
                         ? (selectedNode ? '询问此章节内容' : '询问整篇论文')
                         : (selectedNode ? '基于此节点生成想法' : '与AI协作生成想法')}
+                    </p>
+                  </div>
+                ) : chatMode === 'idea' && ideaProgressHistory.length === 0 ? (
+                  <div className="h-full flex items-center justify-center">
+                    <p className="text-xs text-zinc-600">
+                      {selectedNode ? '基于此节点生成想法' : '输入约束条件开始生成想法'}
                     </p>
                   </div>
                 ) : (
