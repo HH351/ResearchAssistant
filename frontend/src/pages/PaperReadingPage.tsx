@@ -2430,16 +2430,20 @@ export default function PaperReadingPage() {
                         );
                       }
 
-                      if (stage.messages.length === 0) return null;
-
                       const isRefinementWithFeedback = stage.id === 'refinement' && awaitingFeedback;
+
+                      // 如果没有消息且不是等待反馈的refinement阶段，则不渲染
+                      if (stage.messages.length === 0 && !isRefinementWithFeedback) return null;
+
                       // 等待反馈时强制展开refinement阶段
                       const isCollapsed = collapsedStages.has(stage.id) && !isRefinementWithFeedback;
-                      const isActive = stage.status === 'running' || stage.status === 'awaiting_feedback';
+                      // 当等待反馈时，强制将refinement阶段标记为活动状态
+                      const effectiveStatus = isRefinementWithFeedback ? 'awaiting_feedback' : stage.status;
+                      const isActive = effectiveStatus === 'running' || effectiveStatus === 'awaiting_feedback';
 
                       // 获取阶段状态图标和颜色
                       const getStageIcon = () => {
-                        switch (stage.status) {
+                        switch (effectiveStatus) {
                           case 'completed': return '✅';
                           case 'failed': return '❌';
                           case 'awaiting_feedback': return '💬';
@@ -2449,7 +2453,7 @@ export default function PaperReadingPage() {
                       };
 
                       const getStageStatusColor = () => {
-                        switch (stage.status) {
+                        switch (effectiveStatus) {
                           case 'completed': return 'bg-green-500/20 text-green-400';
                           case 'failed': return 'bg-red-500/20 text-red-400';
                           case 'awaiting_feedback': return 'bg-yellow-500/20 text-yellow-400';
@@ -2459,7 +2463,7 @@ export default function PaperReadingPage() {
                       };
 
                       const getStageStatusText = () => {
-                        switch (stage.status) {
+                        switch (effectiveStatus) {
                           case 'completed': return '已完成';
                           case 'failed': return '失败';
                           case 'awaiting_feedback': return '等待反馈';
