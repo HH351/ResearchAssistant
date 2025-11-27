@@ -34,6 +34,8 @@ import {
   Loader2,
   RefreshCw,
   Send,
+  X,
+  MapPin,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -42,6 +44,7 @@ import { useAuth } from '../contexts/AuthContext';
 import type { MindmapNode, MindmapSummary, MindmapArrow } from '../lib/api';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
+import { MarkdownRenderer } from '../components/MarkdownRenderer';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
@@ -81,6 +84,81 @@ const ensureOrderedBounds = (values: number[]): BoundingBox | null => {
     Math.max(x1, x2),
     Math.max(y1, y2),
   ];
+};
+
+// 环境变量读取助手：控制流式输出节奏
+const getEnvNumber = (value: any, fallback: number, min: number, max: number): number => {
+  const n = Number(value);
+  if (Number.isFinite(n) && n >= min && n <= max) return n;
+  return fallback;
+};
+
+// 可通过 .env 设置：
+// VITE_CHAT_STREAM_INTERVAL_MS 控制刷新间隔（默认 80ms）
+// VITE_CHAT_STREAM_CHARS_PER_TICK 控制每次输出字符数（默认 12，作为基准速度）
+const STREAM_FLUSH_INTERVAL = getEnvNumber(import.meta.env.VITE_CHAT_STREAM_INTERVAL_MS, 80, 16, 200);
+
+// 自适应缓冲配置
+// VITE_STREAM_BUFFER_START: 开始输出的最小缓冲量（默认 30 字符）
+// VITE_STREAM_BUFFER_LOW: 低水位阈值，触发减速（默认 50 字符）
+// VITE_STREAM_BUFFER_HIGH: 高水位阈值，触发加速（默认 200 字符）
+// VITE_STREAM_MIN_CHARS: 最小输出速度（默认 4 字符/tick）
+// VITE_STREAM_BASE_CHARS: 基准输出速度（默认 12 字符/tick）
+// VITE_STREAM_MAX_CHARS: 最大输出速度（默认 24 字符/tick）
+// VITE_STREAM_SMOOTHING: 速率平滑系数（默认 0.3）
+const BUFFER_START_THRESHOLD = getEnvNumber(import.meta.env.VITE_STREAM_BUFFER_START, 30, 10, 100);
+const BUFFER_LOW_THRESHOLD = getEnvNumber(import.meta.env.VITE_STREAM_BUFFER_LOW, 50, 20, 100);
+const BUFFER_HIGH_THRESHOLD = getEnvNumber(import.meta.env.VITE_STREAM_BUFFER_HIGH, 200, 100, 500);
+const MIN_CHARS_PER_TICK = getEnvNumber(import.meta.env.VITE_STREAM_MIN_CHARS, 4, 1, 10);
+const BASE_CHARS_PER_TICK = getEnvNumber(import.meta.env.VITE_STREAM_BASE_CHARS, 12, 4, 20);
+const MAX_CHARS_PER_TICK = getEnvNumber(import.meta.env.VITE_STREAM_MAX_CHARS, 24, 15, 50);
+const RATE_SMOOTHING_FACTOR = getEnvNumber(import.meta.env.VITE_STREAM_SMOOTHING, 0.3, 0.1, 0.8);
+
+// 保留旧常量以兼容（映射到新的基准速度）
+const STREAM_CHARS_PER_TICK = getEnvNumber(import.meta.env.VITE_CHAT_STREAM_CHARS_PER_TICK, BASE_CHARS_PER_TICK, 4, 200);
+
+/**
+ * 计算自适应输出速率
+ * 根据缓冲区水位动态调整输出速度，实现视觉上的匀速效果
+ */
+const calculateOutputRate = (bufferLength: number, streamDone: boolean): number => {
+  // 流结束时，以基准速率输出剩余内容
+  if (streamDone) {
+    return BASE_CHARS_PER_TICK;
+  }
+
+  // 等待阶段：缓冲区未达到启动阈值时不输出
+  if (bufferLength < BUFFER_START_THRESHOLD) {
+    return 0;
+  }
+
+  // 低水位：减速（线性插值到最小速度）
+  if (bufferLength < BUFFER_LOW_THRESHOLD) {
+    const ratio = (bufferLength - BUFFER_START_THRESHOLD) / (BUFFER_LOW_THRESHOLD - BUFFER_START_THRESHOLD);
+    return MIN_CHARS_PER_TICK + (BASE_CHARS_PER_TICK - MIN_CHARS_PER_TICK) * ratio;
+  }
+
+  // 高水位：加速（线性插值到最大速度，超出100字符后封顶）
+  if (bufferLength > BUFFER_HIGH_THRESHOLD) {
+    const excess = bufferLength - BUFFER_HIGH_THRESHOLD;
+    const speedup = Math.min(excess / 100, 1);
+    return BASE_CHARS_PER_TICK + (MAX_CHARS_PER_TICK - BASE_CHARS_PER_TICK) * speedup;
+  }
+
+  // 正常范围：基准速率
+  return BASE_CHARS_PER_TICK;
+};
+
+/**
+ * 平滑速率变化，避免突变
+ * 使用指数移动平均实现渐进式调整
+ */
+const createRateSmoother = () => {
+  let smoothedRate = BASE_CHARS_PER_TICK;
+  return (targetRate: number): number => {
+    smoothedRate = smoothedRate + RATE_SMOOTHING_FACTOR * (targetRate - smoothedRate);
+    return Math.max(1, Math.round(smoothedRate));
+  };
 };
 
 const normalizeBoundingBox = (box: any): BoundingBox | null => {
@@ -803,6 +881,7 @@ export default function PaperReadingPage() {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const sessionInitRef = useRef(false);
 
   // Idea generation task state
   const [ideaTaskId, setIdeaTaskId] = useState<string | null>(null);
@@ -863,6 +942,37 @@ export default function PaperReadingPage() {
   // Highlight state
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  // Extract node content recursively (reusable for both summary and chat)
+  const extractNodeContent = useCallback((nodeId: string, visited: Set<string> = new Set()): string => {
+    if (visited.has(nodeId)) return '';
+    visited.add(nodeId);
+
+    const node = mindmapData.find(n => (n.node_id || n.id) === nodeId);
+    if (!node) return '';
+
+    let content = node.content || node.summary || '';
+
+    // Get children content recursively
+    const children = mindmapData.filter(n => n.parent_node_id === nodeId);
+    for (const child of children) {
+      content += ' ' + extractNodeContent(child.node_id || child.id, visited);
+    }
+
+    return content;
+  }, [mindmapData]);
+
+  // Clear selected node context
+  const clearSelectedNodeContext = useCallback(() => {
+    setSelectedNode(null);
+    setSelectedNodeId(null);
+  }, []);
+
+  // Get display name for selected node
+  const getNodeDisplayName = useCallback((node: MindmapNode | null): string => {
+    if (!node) return '';
+    return node.title || node.summary?.substring(0, 30) || '选中节点';
+  }, []);
 
   // Generate highlight boxes from mindmap data when it loads
   useEffect(() => {
@@ -1228,6 +1338,29 @@ export default function PaperReadingPage() {
   }, [id, loadMindmapData]);
 
   // Load sessions
+  // Create new session (default title)
+  const createNewSession = useCallback(async (title = 'New Session...'): Promise<any | null> => {
+    try {
+      if (!id) return null;
+      const session = await sessionAPI.create({
+        paper_id: id,
+        conversation_type: chatMode,
+        title,
+      });
+
+      if (session) {
+        setSessions(prev => [session, ...prev]);
+        setCurrentSessionId(session.id);
+        setChatMessages([]);
+        return session;
+      }
+      return null;
+    } catch (error) {
+      console.error('Error creating session:', error);
+      return null;
+    }
+  }, [id, chatMode]);
+
   const loadSessions = useCallback(async () => {
     if (!id) return;
     try {
@@ -1236,13 +1369,24 @@ export default function PaperReadingPage() {
       const sessionsData = await sessionAPI.list(id, chatMode);
       setSessions(sessionsData || []);
 
+      // Auto-select first session or create one if none exist
+      if (sessionsData && sessionsData.length > 0) {
+        setCurrentSessionId(prev => prev || sessionsData[0].id);
+        sessionInitRef.current = true;
+      } else if (!sessionInitRef.current) {
+        const newSession = await createNewSession();
+        if (newSession) {
+          sessionInitRef.current = true;
+        }
+      }
+
     } catch (error) {
       console.error('Error loading sessions:', error);
       setSessions([]);
     } finally {
       setSessionsLoading(false);
     }
-  }, [id, chatMode]);
+  }, [id, chatMode, createNewSession]);
 
   useEffect(() => {
     loadSessions();
@@ -1310,29 +1454,6 @@ export default function PaperReadingPage() {
     if (node) {
       setSelectedNode(node);
       setSelectedNodeId(node.node_id || node.id);
-    }
-  };
-
-  // Create new session
-  const createNewSession = async (): Promise<any | null> => {
-    try {
-      // Create session using FastAPI
-      const session = await sessionAPI.create({
-        paper_id: id!,
-        conversation_type: chatMode,
-        title: 'New Session...'
-      });
-
-      if (session) {
-        setSessions(prevSessions => [session, ...prevSessions]);
-        setCurrentSessionId(session.id);
-        setChatMessages([]);
-        return session;
-      }
-      return null;
-    } catch (error) {
-      console.error('Error creating session:', error);
-      return null;
     }
   };
 
@@ -1409,10 +1530,10 @@ export default function PaperReadingPage() {
 
       try {
         // Submit task to Idea API
-        const response = await ideaAPI.generate({
-          paper_id: id!,
-          constraints: currentQuestion,
-        });
+      const response = await ideaAPI.generate({
+        paper_id: id!,
+        constraints: currentQuestion,
+      });
 
         setIdeaTaskId(response.task_id);
         setIdeaPolling(true);
@@ -1465,32 +1586,119 @@ export default function PaperReadingPage() {
       }
 
       // Send message using FastAPI with streaming
+      // Use extractNodeContent for consistent context with quick summary
+      // When no node selected, use full paper content as context
+      const contextContent = selectedNodeId
+        ? extractNodeContent(selectedNodeId)
+        : mindmapData
+            .map(node => node.content || node.summary || '')
+            .filter(content => content.length > 0)
+            .join(' ');
       const responseStream = await chatAPI.sendMessage({
         paper_id: id!,
-        node_id: selectedNode?.node_id || undefined,
+        node_id: selectedNode?.id || undefined,  // Use primary key 'id', not 'node_id'
         question: currentQuestion,
         session_id: sessionId || undefined,
         conversation_type: chatMode,
-        context: selectedNode?.content || '',
+        context: contextContent,
         generate_title: isFirstMessage,
       });
 
       const reader = responseStream.getReader();
       const decoder = new TextDecoder();
+      let assistantContent = '';
+      let bufferedText = '';
+      let streamDone = false;
+      let outputStarted = false;
+      const getSmoothedRate = createRateSmoother();
+      let flushTimer: ReturnType<typeof setInterval> | null = null;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      const flushBuffered = () => {
+        // 等待阶段：缓冲区未达到启动阈值且流未结束时不输出
+        if (!outputStarted && bufferedText.length < BUFFER_START_THRESHOLD && !streamDone) {
+          return;
+        }
+        outputStarted = true;
 
-        const chunk = decoder.decode(value, { stream: true });
+        if (!bufferedText) return;
+
+        // 计算自适应输出速率并平滑
+        const targetRate = calculateOutputRate(bufferedText.length, streamDone);
+        const smoothedRate = getSmoothedRate(targetRate);
+
+        const take = bufferedText.slice(0, Math.max(1, smoothedRate));
+        bufferedText = bufferedText.slice(take.length);
+        assistantContent += take;
         setChatMessages(prev => {
           const lastMessage = prev[prev.length - 1];
           if (lastMessage && lastMessage.role === 'assistant') {
-            const updatedMessage = { ...lastMessage, content: lastMessage.content + chunk };
+            const updatedMessage = { ...lastMessage, content: assistantContent };
             return [...prev.slice(0, -1), updatedMessage];
           }
           return prev;
         });
+      };
+
+      const ensureFlushTimer = () => {
+        if (flushTimer) return;
+        flushTimer = setInterval(() => {
+          flushBuffered();
+          // Stop timer if nothing pending
+          if (!bufferedText) {
+            clearInterval(flushTimer!);
+            flushTimer = null;
+          }
+        }, STREAM_FLUSH_INTERVAL);
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            streamDone = true;
+            break;
+          }
+
+          const chunk = decoder.decode(value, { stream: true });
+          bufferedText += chunk;
+          ensureFlushTimer();
+        }
+        // Stream finished: flush remaining text smoothly
+        streamDone = true;
+        while (bufferedText) {
+          flushBuffered();
+          await new Promise(r => setTimeout(r, STREAM_FLUSH_INTERVAL));
+        }
+        if (flushTimer) {
+          clearInterval(flushTimer);
+          flushTimer = null;
+        }
+      } catch (streamError) {
+        console.error('Streaming interrupted:', streamError);
+        // 中断时先输出缓冲区剩余内容
+        streamDone = true;
+        if (bufferedText) {
+          assistantContent += bufferedText;
+          bufferedText = '';
+        }
+        // Preserve partial content if any; append hint instead of overwriting with error
+        setChatMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.role === 'assistant') {
+            const content = assistantContent || (lastMessage.content ?? '');
+            const updatedMessage = {
+              ...lastMessage,
+              content: content ? `${content}\n\n⚠️ 连接中断，请重试` : '⚠️ 连接中断，请重试'
+            };
+            return [...prev.slice(0, -1), updatedMessage];
+          }
+          return prev;
+        });
+        if (flushTimer) {
+          clearInterval(flushTimer);
+          flushTimer = null;
+        }
+        throw streamError;
       }
 
       if (isFirstMessage && sessionId) {
@@ -1500,14 +1708,17 @@ export default function PaperReadingPage() {
 
     } catch (error) {
       console.error('Error asking question:', error);
-      setChatMessages(prev => {
-        const lastMessage = prev[prev.length - 1];
-        if (lastMessage && lastMessage.role === 'assistant') {
-          const updatedMessage = { ...lastMessage, content: `Error: ${error instanceof Error ? error.message : 'Failed to get response.'}` };
-          return [...prev.slice(0, -1), updatedMessage];
-        }
-        return prev;
-      });
+      // If the error was already handled in streaming (partial preserved), avoid overwriting
+      if (!(error instanceof Error && error.message.includes('network'))) {
+        setChatMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.role === 'assistant') {
+            const updatedMessage = { ...lastMessage, content: `Error: ${error instanceof Error ? error.message : 'Failed to get response.'}` };
+            return [...prev.slice(0, -1), updatedMessage];
+          }
+          return prev;
+        });
+      }
     } finally {
       setChatLoading(false);
     }
@@ -1738,26 +1949,8 @@ export default function PaperReadingPage() {
     setSummaryLoading(true);
     setSummaryActiveStyle(style);
 
-    // Extract content based on scope
+    // Extract content based on scope (uses shared extractNodeContent function)
     let textToSummarize = '';
-    const extractNodeContent = (nodeId: string, visited: Set<string> = new Set()): string => {
-      if (visited.has(nodeId)) return '';
-      visited.add(nodeId);
-
-      const node = mindmapData.find(n => (n.node_id || n.id) === nodeId);
-      if (!node) return '';
-
-      let content = node.content || node.summary || '';
-
-      // Get children content recursively
-      const children = mindmapData.filter(n => n.parent_node_id === nodeId);
-      for (const child of children) {
-        content += ' ' + extractNodeContent(child.node_id || child.id, visited);
-      }
-
-      return content;
-    };
-
     if (selectedNodeId) {
       // Summarize selected node and its children
       textToSummarize = extractNodeContent(selectedNodeId);
@@ -1809,71 +2002,120 @@ export default function PaperReadingPage() {
       let buffer = '';
       let currentEvent = '';
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      // 自适应缓冲状态
+      let summaryContent = '';
+      let textBuffer = '';
+      let streamDone = false;
+      let outputStarted = false;
+      const getSmoothedRate = createRateSmoother();
+      let flushTimer: ReturnType<typeof setInterval> | null = null;
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
+      const flushSummaryBuffer = () => {
+        // 等待阶段：缓冲区未达到启动阈值且流未结束时不输出
+        if (!outputStarted && textBuffer.length < BUFFER_START_THRESHOLD && !streamDone) {
+          return;
+        }
+        outputStarted = true;
 
-        for (const line of lines) {
-          // Parse event type
-          if (line.startsWith('event: ')) {
-            currentEvent = line.slice(7).trim();
+        if (!textBuffer) return;
+
+        // 计算自适应输出速率并平滑
+        const targetRate = calculateOutputRate(textBuffer.length, streamDone);
+        const smoothedRate = getSmoothedRate(targetRate);
+
+        const take = textBuffer.slice(0, Math.max(1, smoothedRate));
+        textBuffer = textBuffer.slice(take.length);
+        summaryContent += take;
+        setChatMessages(prev => {
+          const lastMessage = prev[prev.length - 1];
+          if (lastMessage && lastMessage.role === 'assistant') {
+            const updatedMessage = { ...lastMessage, content: summaryContent };
+            return [...prev.slice(0, -1), updatedMessage];
           }
-          // Parse data based on current event type
-          else if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            try {
-              const parsed = JSON.parse(data);
+          return prev;
+        });
+      };
 
-              if (currentEvent === 'status') {
-                // Status updates (optional: show in UI)
-                console.log('📌 Status:', parsed.message);
-              } else if (currentEvent === 'chunk') {
-                // Update assistant message with new chunk
-                setChatMessages(prev => {
-                  const lastMessage = prev[prev.length - 1];
-                  if (lastMessage && lastMessage.role === 'assistant') {
-                    const updatedMessage = {
-                      ...lastMessage,
-                      content: lastMessage.content + (parsed.text || '')
-                    };
-                    return [...prev.slice(0, -1), updatedMessage];
-                  }
-                  return prev;
-                });
-              } else if (currentEvent === 'complete') {
-                console.log('✅ Summary complete:', parsed.metadata);
-                // Optionally update with full summary if needed
-                if (parsed.summary) {
-                  setChatMessages(prev => {
-                    const lastMessage = prev[prev.length - 1];
-                    if (lastMessage && lastMessage.role === 'assistant') {
-                      // Only update if content is incomplete
-                      if (!lastMessage.content || lastMessage.content.length < parsed.summary.length) {
-                        const updatedMessage = {
-                          ...lastMessage,
-                          content: parsed.summary
-                        };
-                        return [...prev.slice(0, -1), updatedMessage];
-                      }
-                    }
-                    return prev;
-                  });
+      const ensureSummaryFlushTimer = () => {
+        if (flushTimer) return;
+        flushTimer = setInterval(() => {
+          flushSummaryBuffer();
+          if (!textBuffer) {
+            clearInterval(flushTimer!);
+            flushTimer = null;
+          }
+        }, STREAM_FLUSH_INTERVAL);
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            streamDone = true;
+            break;
+          }
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            // Parse event type
+            if (line.startsWith('event: ')) {
+              currentEvent = line.slice(7).trim();
+            }
+            // Parse data based on current event type
+            else if (line.startsWith('data: ')) {
+              const data = line.slice(6);
+              try {
+                const parsed = JSON.parse(data);
+
+                if (currentEvent === 'status') {
+                  // Status updates (optional: show in UI)
+                  console.log('📌 Status:', parsed.message);
+                } else if (currentEvent === 'chunk') {
+                  // 将新chunk添加到缓冲区，由flushTimer平滑输出
+                  textBuffer += parsed.text || '';
+                  ensureSummaryFlushTimer();
+                } else if (currentEvent === 'complete') {
+                  console.log('✅ Summary complete:', parsed.metadata);
+                  // 流结束，等待缓冲区输出完成
+                  streamDone = true;
+                } else if (currentEvent === 'error') {
+                  throw new Error(parsed.message || 'Summary generation failed');
                 }
-              } else if (currentEvent === 'error') {
-                throw new Error(parsed.message || 'Summary generation failed');
+              } catch (e) {
+                if (e instanceof Error && e.message.includes('Summary generation failed')) {
+                  throw e;
+                }
+                console.warn('Failed to parse SSE data:', data, e);
               }
-            } catch (e) {
-              if (e instanceof Error && e.message.includes('Summary generation failed')) {
-                throw e;
-              }
-              console.warn('Failed to parse SSE data:', data, e);
             }
           }
         }
+
+        // 流结束后平滑输出剩余内容
+        streamDone = true;
+        while (textBuffer) {
+          flushSummaryBuffer();
+          await new Promise(r => setTimeout(r, STREAM_FLUSH_INTERVAL));
+        }
+        if (flushTimer) {
+          clearInterval(flushTimer);
+          flushTimer = null;
+        }
+      } catch (streamError) {
+        // 中断时先输出缓冲区剩余内容
+        streamDone = true;
+        if (textBuffer) {
+          summaryContent += textBuffer;
+          textBuffer = '';
+        }
+        if (flushTimer) {
+          clearInterval(flushTimer);
+          flushTimer = null;
+        }
+        throw streamError;
       }
 
     } catch (error) {
@@ -2281,7 +2523,7 @@ export default function PaperReadingPage() {
                   </span>
                   <div className={`flex items-center ${sessionsCollapsed ? 'w-full justify-center' : 'gap-1'}`}>
                     <button
-                      onClick={createNewSession}
+                      onClick={() => createNewSession()}
                       className={`w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'}`}
                       title="新建会话"
                     >
@@ -2413,19 +2655,19 @@ export default function PaperReadingPage() {
                     </div>
 
                     {selectedNode && (
-                      <div className="mt-1">
-                        <p className="text-xs text-zinc-500 line-clamp-2">
-                          {selectedNode.summary}
-                        </p>
-                        {selectedNode.tags && selectedNode.tags.length > 0 && (
-                          <div className="flex gap-1 mt-1">
-                            {selectedNode.tags.map((tag, idx) => (
-                              <span key={idx} className={`tag tag-${tag} px-2 py-0.5 rounded-full text-[10px]`}>
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                      <div className="mt-2 flex items-center gap-2 bg-accent-blue/10 border border-accent-blue/20 rounded-lg px-3 py-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-accent-blue shrink-0" />
+                        <span className="text-xs text-accent-blue font-medium">当前上下文:</span>
+                        <span className="text-xs text-zinc-300 truncate flex-1" title={selectedNode.summary || undefined}>
+                          {getNodeDisplayName(selectedNode)}
+                        </span>
+                        <button
+                          onClick={clearSelectedNodeContext}
+                          className="p-0.5 hover:bg-accent-blue/20 rounded transition-colors shrink-0"
+                          title="清除上下文，回到全文模式"
+                        >
+                          <X className="w-3.5 h-3.5 text-zinc-400 hover:text-zinc-200" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2768,14 +3010,14 @@ export default function PaperReadingPage() {
                   <div className="h-full flex items-center justify-center">
                     <p className="text-xs text-zinc-600">
                       {chatMode === 'qa'
-                        ? (selectedNode ? '询问此章节内容' : '询问整篇论文')
-                        : (selectedNode ? '基于此节点生成想法' : '与AI协作生成想法')}
+                        ? (selectedNode ? `询问「${getNodeDisplayName(selectedNode)}」相关内容` : '询问整篇论文')
+                        : (selectedNode ? `基于「${getNodeDisplayName(selectedNode)}」生成想法` : '与AI协作生成想法')}
                     </p>
                   </div>
                 ) : chatMode === 'idea' && ideaProgressHistory.length === 0 ? (
                   <div className="h-full flex items-center justify-center">
                     <p className="text-xs text-zinc-600">
-                      {selectedNode ? '基于此节点生成想法' : '输入约束条件开始生成想法'}
+                      {selectedNode ? `基于「${getNodeDisplayName(selectedNode)}」生成想法` : '输入约束条件开始生成想法'}
                     </p>
                   </div>
                 ) : (
@@ -2812,6 +3054,8 @@ export default function PaperReadingPage() {
                             <span className="w-1.5 h-1.5 bg-zinc-500 rounded-full animate-pulse" style={{ animationDelay: '0.2s' }}></span>
                             <span className="w-1.5 h-1.5 bg-zinc-500 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }}></span>
                           </div>
+                        ) : msg.role === 'assistant' ? (
+                          <MarkdownRenderer content={msg.content || ''} />
                         ) : (
                           <p className="text-xs whitespace-pre-wrap leading-relaxed">{msg.content}</p>
                         )}
@@ -2843,8 +3087,8 @@ export default function PaperReadingPage() {
                     onChange={(e) => setQuestion(e.target.value)}
                     placeholder={
                       chatMode === 'qa'
-                        ? (selectedNode ? "询问此章节内容..." : "询问整篇论文...")
-                        : (selectedNode ? "基于此概念生成想法..." : "生成创新想法...")
+                        ? (selectedNode ? `询问「${getNodeDisplayName(selectedNode)}」相关内容...` : "询问整篇论文...")
+                        : (selectedNode ? `基于「${getNodeDisplayName(selectedNode)}」生成想法...` : "生成创新想法...")
                     }
                     className="flex-1 px-4 py-2.5 bg-dark-elevated border border-dark-border-subtle rounded-xl text-sm text-zinc-200 placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-accent-blue/50 focus:border-accent-blue/50 transition-all duration-200"
                   />
