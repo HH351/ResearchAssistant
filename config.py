@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         case_sensitive = True
+        extra = "ignore"  # 忽略未声明的环境变量（如前端 VITE_* 配置）
 
     @property
     def cors_origins_list(self) -> List[str]:

@@ -65,8 +65,12 @@ async def chat_with_paper(
 ):
     """与论文对话（流式响应）"""
     try:
+        user_id = current_user.id
+        session_id = request.session_id
+        paper_id = request.paper_id
+
         # 验证论文存在
-        paper = db.query(Paper).filter(Paper.id == request.paper_id).first()
+        paper = db.query(Paper).filter(Paper.id == paper_id).first()
         if not paper:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -74,7 +78,7 @@ async def chat_with_paper(
             )
         
         # 验证会话存在
-        session = db.query(SessionModel).filter(SessionModel.id == request.session_id).first()
+        session = db.query(SessionModel).filter(SessionModel.id == session_id).first()
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -129,10 +133,10 @@ async def chat_with_paper(
         
         # 保存用户消息
         user_conversation = Conversation(
-            paper_id=request.paper_id,
+            paper_id=paper_id,
             node_id=request.node_id,
-            user_id=current_user.id,
-            session_id=request.session_id,
+            user_id=user_id,
+            session_id=session_id,
             role='user',
             content=request.question,
             conversation_type=request.conversation_type
@@ -150,10 +154,10 @@ async def chat_with_paper(
             
             # 保存助手回复
             assistant_conversation = Conversation(
-                paper_id=request.paper_id,
+                paper_id=paper_id,
                 node_id=request.node_id,
-                user_id=current_user.id,
-                session_id=request.session_id,
+                user_id=user_id,
+                session_id=session_id,
                 role='assistant',
                 content=''.join(full_response),
                 conversation_type=request.conversation_type
@@ -161,7 +165,7 @@ async def chat_with_paper(
             db.add(assistant_conversation)
             
             # 更新会话时间
-            session.updated_at = func.now()
+            db.query(SessionModel).filter(SessionModel.id == session_id).update({"updated_at": func.now()})
             db.commit()
         
         return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")

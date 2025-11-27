@@ -48,19 +48,22 @@ kill_port 50001
 # 4. 启动应用
 echo "[4/5] Starting application..."
 
-echo 'Starting search agent on port 8066...' && \
+# 创建日志目录
+mkdir -p "$SCRIPT_DIR/logs"
+
+echo 'Starting search agent on port 8066...'
 cd "$SCRIPT_DIR/agents/paperfinder" && \
-uvicorn main:app --host 127.0.0.1 --port 8066 &
+uvicorn main:app --host 127.0.0.1 --port 8066 >> "$SCRIPT_DIR/logs/search_agent.log" 2>&1 &
 
-echo 'Starting paper idea maker on port 8089...' && \
+echo 'Starting paper idea maker on port 8089...'
 cd "$SCRIPT_DIR/agents/paperideamaker" && \
-uvicorn api_server:app --host 127.0.0.1 --port 8089 &
+uvicorn api_server:app --host 127.0.0.1 --port 8089 >> "$SCRIPT_DIR/logs/idea_maker.log" 2>&1 &
 
-echo 'Starting summary agent on port 8008...' && \
+echo 'Starting summary agent on port 8008...'
 cd "$SCRIPT_DIR/agents/paperreader" && \
-uvicorn paperreader.api.main:create_app --host 127.0.0.1 --port 8008 &
+uvicorn paperreader.api.main:create_app --host 127.0.0.1 --port 8008 >> "$SCRIPT_DIR/logs/summary_agent.log" 2>&1 &
 
-sleep 3 && \
-echo 'Starting main on port 50001...' && \
+sleep 3
+echo 'Starting main on port 50001...'
 cd "$SCRIPT_DIR" && \
-uvicorn main:app --host 0.0.0.0 --port 50001 --workers 4 > ./app.log 2>&1
+exec uvicorn main:app --host 0.0.0.0 --port 50001 --workers 4 >> "$SCRIPT_DIR/logs/main.log" 2>&1
