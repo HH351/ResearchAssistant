@@ -34,7 +34,6 @@ from openai import OpenAI, APIError
 
 from paperreader.agents.state import SummaryState
 from paperreader.config import settings
-from paperreader.utils.language_detector import detect_language
 
 # Module-level logger
 logger = logging.getLogger(__name__)
@@ -143,19 +142,26 @@ Please summarize the user's content in professional academic language, ensuring:
 - Highlight core arguments, methods, and conclusions
 - Output in English, moderate length (150-300 words)"""
 
-# Style mapping dictionary for runtime lookup: {language: {style: prompt}}
+# Style mapping dictionary for runtime lookup: {style: prompt}
+# Note: Always output Chinese - language parameter is ignored
 STYLE_PROMPTS = {
-    "zh": {
-        "blog": BLOG_STYLE_SYSTEM_PROMPT,
-        "beginner": BEGINNER_STYLE_SYSTEM_PROMPT,
-        "professional": PROFESSIONAL_STYLE_SYSTEM_PROMPT
-    },
-    "en": {
-        "blog": BLOG_STYLE_SYSTEM_PROMPT_EN,
-        "beginner": BEGINNER_STYLE_SYSTEM_PROMPT_EN,
-        "professional": PROFESSIONAL_STYLE_SYSTEM_PROMPT_EN
-    }
+    "blog": BLOG_STYLE_SYSTEM_PROMPT,
+    "beginner": BEGINNER_STYLE_SYSTEM_PROMPT,
+    "professional": PROFESSIONAL_STYLE_SYSTEM_PROMPT
 }
+
+# Visual instruction suffix for image-text summaries
+VISUAL_INSTRUCTION_SUFFIX = """
+---
+【图文要求】
+以下是论文中可用的Figure列表：
+{figure_list}
+
+请在总结中引用2-4张最能说明论文核心内容的Figure，使用以下Markdown格式：
+![Figure X: 图片说明]({image_url})
+
+图片应自然穿插在相关段落中，每张图片后需有对应的中文解释。
+"""
 
 
 class SummaryAgent:
@@ -222,39 +228,47 @@ class SummaryAgent:
         """Build style-specific prompts for LLM generation.
 
         Args:
-            state: SummaryState with text and style populated.
+            state: SummaryState with text, style, and optional figures populated.
 
         Returns:
             Tuple of (system_prompt, user_prompt).
         """
-        # Detect language if not explicitly set or set to default
-        language = state.language
-        if not language or language == "zh":
-            # Auto-detect language from input text
-            detected_lang = detect_language(state.text)
-            language = detected_lang
-            # Update state with detected language
-            state.language = detected_lang
-            logger.info(f"Auto-detected language: {detected_lang}")
+        # Always use Chinese - ignore language parameter
+        state.language = "zh"
 
-        # Retrieve system prompt from STYLE_PROMPTS mapping
-        system_prompt = STYLE_PROMPTS[language][state.style]
+        # Retrieve base system prompt from STYLE_PROMPTS mapping
+        system_prompt = STYLE_PROMPTS[state.style]
 
-        # Construct user prompt with language-specific instruction
-        if language == "zh":
-            user_prompt = f"""请用中文总结以下内容：
+        # Append figure instructions if figures are available
+        if state.figures and len(state.figures) > 0:
+            # Build figure list for prompt
+            figure_list_lines = []
+            for fig in state.figures:
+                fig_num = fig.get("figure_number", 0)
+                caption = fig.get("caption", "无标题")
+                image_url = fig.get("image_url", "")
+                page = fig.get("page_number", "?")
+                figure_list_lines.append(
+                    f"- Figure {fig_num} (第{page}页): {caption}\n  URL: {image_url}"
+                )
+            figure_list_str = "\n".join(figure_list_lines)
+
+            # Append visual instruction suffix to system prompt
+            visual_suffix = VISUAL_INSTRUCTION_SUFFIX.format(
+                figure_list=figure_list_str,
+                image_url="<对应Figure的URL>"
+            )
+            system_prompt = system_prompt + visual_suffix
+            logger.info(f"Added visual instructions with {len(state.figures)} figures")
+
+        # Construct user prompt - always Chinese
+        user_prompt = f"""请用中文总结以下内容：
 
 {state.text}
 
 请按照指定风格生成总结，确保输出语言为中文。"""
-        else:  # English
-            user_prompt = f"""Please summarize the following content in English:
 
-{state.text}
-
-Please generate the summary in the specified style, ensuring the output language is English."""
-
-        logger.debug(f"Prompts built: style={state.style}, language={language}")
+        logger.debug(f"Prompts built: style={state.style}, has_figures={bool(state.figures)}")
 
         return system_prompt, user_prompt
 
@@ -421,12 +435,12 @@ Please generate the summary in the specified style, ensuring the output language
             yield {"event": "error", "data": {"error": "validation_error", "message": str(e)}}
             return
 
-        # Step 2: Build prompts with language detection
-        yield {"event": "status", "data": {"message": "Detecting language and building prompts..."}}
+        # Step 2: Build prompts (always Chinese output)
+        yield {"event": "status", "data": {"message": "Building prompts..."}}
         system_prompt, user_prompt = self._build_prompts(state)
-        detected_lang = state.language
-        logger.info(f"Language detected: {detected_lang}")
-        yield {"event": "status", "data": {"message": f"Language detected: {detected_lang}"}}
+        has_figures = bool(state.figures)
+        logger.info(f"Prompts built: style={state.style}, has_figures={has_figures}")
+        yield {"event": "status", "data": {"message": f"Style: {state.style}, Figures: {has_figures}"}}
 
         # Step 3: Call LLM with streaming
         yield {"event": "status", "data": {"message": "Generating summary..."}}

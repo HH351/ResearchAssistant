@@ -60,7 +60,7 @@ async def stream_llm_response(
 async def chat_with_paper(
     request: ChatRequest,
     current_user: User = Depends(get_current_user),
-    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
+    auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_CHAT)),
     db: Session = Depends(get_db)
 ):
     """与论文对话（流式响应）"""

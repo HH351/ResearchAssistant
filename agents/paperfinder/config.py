@@ -6,9 +6,9 @@ from dotenv import load_dotenv
 # 加载 .env 文件
 load_dotenv()
 
-# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "sk-GpJyvB0A8-5DCZQhtazAAQ")
+# OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "AIzaSyBMFzxu7uA39Q6K_m43JueMmI1e7wKUWBI")
 # OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-# OPENAI_MODEL = os.getenv("OPENAI_MODEL", "qwen-plus")
+# OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gemini-2.5-flash-lite")
 
 OPENAI_API_KEY = os.getenv("LLM_API_KEY")
 OPENAI_BASE_URL = os.getenv("LLM_API_BASE_URL")

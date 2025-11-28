@@ -28,7 +28,7 @@ async def generate_ai_ideas(
     request: AIIdeaRequest,
     idea_service: IdeaService = Depends(get_idea_service),
     current_user: User = Depends(get_current_user),
-    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
+    auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_IDEA_GENERATE)),
     db: Session = Depends(get_db)
 ):
     """提交研究想法生成任务到Idea API（基于单篇论文）"""
@@ -281,7 +281,7 @@ async def check_novelty(
     request: NoveltyCheckRequest,
     search_service: SearchService = Depends(get_search_service),
     current_user: User = Depends(get_current_user),
-    auth_result: dict = Depends(auth_integral_consume(event_value=1)),
+    auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_IDEA_FEEDBACK)),
     db: Session = Depends(get_db)
 ):
     """检查研究想法的新颖性（使用Search Agent多源搜索）"""

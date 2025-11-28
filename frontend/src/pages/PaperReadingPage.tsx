@@ -36,15 +36,17 @@ import {
   Send,
   X,
   MapPin,
+  FileText,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, API_BASE_URL } from '../lib/api';
+import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, noteAPI, API_BASE_URL } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import type { MindmapNode, MindmapSummary, MindmapArrow } from '../lib/api';
+import type { MindmapNode, MindmapSummary, MindmapArrow, NodeNote } from '../lib/api';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
+import { PdfAnnotation, processAnnotationsForPage, AnnotationData, getLevelPalette } from '../components/PdfAnnotation';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
@@ -790,6 +792,7 @@ export default function PaperReadingPage() {
   // Mindmap state
   const [mindmapData, setMindmapData] = useState<MindmapNode[]>([]);
   const [summaries, setSummaries] = useState<MindmapSummary[]>([]);
+  const [nodeNotes, setNodeNotes] = useState<NodeNote[]>([]);
   const [arrows, setArrows] = useState<MindmapArrow[]>([]);
   const [selectedNode, setSelectedNode] = useState<MindmapNode | null>(null);
   const [hasCoordinates, setHasCoordinates] = useState(false);
@@ -942,6 +945,7 @@ export default function PaperReadingPage() {
   // Highlight state
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [expandedAnnotationId, setExpandedAnnotationId] = useState<string | null>(null);
 
   // Extract node content recursively (reusable for both summary and chat)
   const extractNodeContent = useCallback((nodeId: string, visited: Set<string> = new Set()): string => {
@@ -966,6 +970,7 @@ export default function PaperReadingPage() {
   const clearSelectedNodeContext = useCallback(() => {
     setSelectedNode(null);
     setSelectedNodeId(null);
+    setExpandedAnnotationId(null);
   }, []);
 
   // Get display name for selected node
@@ -1060,9 +1065,11 @@ export default function PaperReadingPage() {
               if (selectedNodeId === nodeId) {
                 setSelectedNode(null);
                 setSelectedNodeId(null);
+                setExpandedAnnotationId(null);
               } else {
                 setSelectedNode(mindmapNode);
                 setSelectedNodeId(nodeId);
+                setExpandedAnnotationId(nodeId);
 
                 // Auto-navigate to PDF page if the node has a page number
                 if (mindmapNode.page_number && numPages) {
@@ -1284,15 +1291,18 @@ export default function PaperReadingPage() {
       const nodesData = await mindmapAPI.getNodes(id);
       const summariesResult = await mindmapAPI.getSummaries(id);
       const arrowsResult = await mindmapAPI.getArrows(id);
+      const notesResult = await noteAPI.getPaperNotes(id);
 
       setMindmapData(nodesData || []);
       setSummaries(summariesResult || []);
       setArrows(arrowsResult || []);
+      setNodeNotes(notesResult || []);
     } catch (error) {
       console.error('Error loading mindmap data:', error);
       setMindmapData([]);
       setSummaries([]);
       setArrows([]);
+      setNodeNotes([]);
       setMindmapError('加载思维导图失败，请稍后重试');
       toast.error('加载思维导图失败，请稍后重试。');
     } finally {
@@ -1310,9 +1320,11 @@ export default function PaperReadingPage() {
       if (selectedNodeId === nodeId) {
         setSelectedNode(null);
         setSelectedNodeId(null);
+        setExpandedAnnotationId(null); // Collapse annotation when deselecting
       } else {
         setSelectedNode(mindmapNode);
         setSelectedNodeId(nodeId);
+        setExpandedAnnotationId(nodeId); // Expand corresponding annotation
 
         // Auto-navigate to PDF page if the node has a page number
         if (mindmapNode.page_number && numPages) {
@@ -1448,14 +1460,81 @@ export default function PaperReadingPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ideaTaskId, ideaPolling, ideaPollingInterval]);
 
-  // Handle highlight click
-  const handleHighlightClick = (nodeId: string) => {
+  // Expand all parent nodes to make a node visible
+  const expandParentNodes = useCallback((nodeId: string) => {
+    const parentEffectiveIds: string[] = [];
+    let currentNode = mindmapData.find(n => (n.node_id || n.id) === nodeId);
+
+    while (currentNode?.parent_node_id) {
+      // Find the parent node
+      const parentNode = mindmapData.find(n => n.id === currentNode?.parent_node_id);
+      if (parentNode) {
+        // Use the effective ID format (node_id || id) that collapsedNodes uses
+        const parentEffectiveId = parentNode.node_id || parentNode.id;
+        parentEffectiveIds.push(parentEffectiveId);
+        currentNode = parentNode;
+      } else {
+        break;
+      }
+    }
+
+    if (parentEffectiveIds.length > 0) {
+      setCollapsedNodes(prev => {
+        const next = new Set(prev);
+        parentEffectiveIds.forEach(id => next.delete(id));
+        return next;
+      });
+    }
+  }, [mindmapData, setCollapsedNodes]);
+
+  // Scroll mindmap to center on a specific node (with retry for newly expanded nodes)
+  const scrollMindmapToNode = useCallback((nodeId: string, retryCount = 0) => {
+    if (!reactFlowInstance) return;
+
+    const flowNode = reactFlowInstance.getNode(nodeId);
+    if (flowNode) {
+      // Get current viewport zoom to preserve it
+      const currentViewport = reactFlowInstance.getViewport();
+      // Center on the node with animation, keeping current zoom
+      reactFlowInstance.setCenter(
+        flowNode.position.x + 140, // Offset for node width (~280/2)
+        flowNode.position.y + 50,  // Offset for node height
+        { duration: 400, zoom: currentViewport.zoom }
+      );
+    } else if (retryCount < 5) {
+      // Node not found yet (might be waiting for React Flow to update after expanding parents)
+      // Retry with increasing delay
+      setTimeout(() => scrollMindmapToNode(nodeId, retryCount + 1), 100 * (retryCount + 1));
+    }
+  }, [reactFlowInstance]);
+
+  // Handle highlight click - select node and scroll mindmap to it
+  const handleHighlightClick = useCallback((nodeId: string) => {
     const node = mindmapData.find(n => n.node_id === nodeId || n.id === nodeId);
     if (node) {
+      const effectiveNodeId = node.node_id || node.id;
       setSelectedNode(node);
-      setSelectedNodeId(node.node_id || node.id);
+      setSelectedNodeId(effectiveNodeId);
+      setExpandedAnnotationId(effectiveNodeId); // Also expand annotation
+
+      // Expand parent nodes first, then scroll to the node
+      expandParentNodes(effectiveNodeId);
+      // Small delay to allow React Flow to update after expanding parents
+      setTimeout(() => scrollMindmapToNode(effectiveNodeId), 100);
     }
-  };
+  }, [mindmapData, expandParentNodes, scrollMindmapToNode]);
+
+  // Handle annotation toggle - expand/collapse annotation and trigger mindmap selection
+  const handleAnnotationToggle = useCallback((nodeId: string) => {
+    if (expandedAnnotationId === nodeId) {
+      // Collapse if already expanded
+      setExpandedAnnotationId(null);
+    } else {
+      // Expand and select in mindmap
+      setExpandedAnnotationId(nodeId);
+      handleHighlightClick(nodeId);
+    }
+  }, [expandedAnnotationId, handleHighlightClick]);
 
   // Delete session
   const deleteSession = async (sessionId: string) => {
@@ -2104,6 +2183,22 @@ export default function PaperReadingPage() {
           clearInterval(flushTimer);
           flushTimer = null;
         }
+
+        // 自动保存总结为节点笔记
+        if (selectedNodeId && summaryContent && summaryContent.trim().length > 0) {
+          try {
+            const savedNote = await noteAPI.create(id!, selectedNodeId, {
+              note_text: summaryContent.trim(),
+              note_type: 'summary'
+            });
+            // 更新本地状态，新笔记显示在最前面
+            setNodeNotes(prev => [savedNote, ...prev]);
+            toast.success('总结已保存为笔记');
+          } catch (saveError) {
+            console.error('Failed to save summary as note:', saveError);
+            toast.warning('总结保存失败，但内容仍显示在对话框中');
+          }
+        }
       } catch (streamError) {
         // 中断时先输出缓冲区剩余内容
         streamDone = true;
@@ -2254,7 +2349,7 @@ export default function PaperReadingPage() {
           {/* PDF render area */}
           <div
             ref={pdfContainerRef}
-            className="flex-1 overflow-auto p-4 flex flex-col items-center bg-dark-elevated/50"
+            className="flex-1 overflow-auto p-4 flex flex-col items-center bg-dark-elevated/50 relative"
             onMouseEnter={() => setIsMouseOverPDF(true)}
             onMouseLeave={() => setIsMouseOverPDF(false)}
           >
@@ -2307,7 +2402,10 @@ export default function PaperReadingPage() {
                   }
                   error={<div className="text-sm text-red-400">PDF渲染失败</div>}
                 >
-                  <div className="space-y-4">
+                  <div
+                    className="space-y-4 transition-all duration-200"
+                    style={{ marginLeft: hasCoordinates ? 56 : 0 }}
+                  >
                     {numPages && Array.from({ length: numPages }, (_, index) => index + 1).map((pageNum) => {
                       // Only render pages within visible range for performance
                       const shouldRender = pageNum >= visiblePageRange.start && pageNum <= visiblePageRange.end;
@@ -2331,6 +2429,59 @@ export default function PaperReadingPage() {
                         >
                           {shouldRender ? (
                             <>
+                              {/* Annotation markers - left and right margins */}
+                              {hasCoordinates && (() => {
+                                const annotations = processAnnotationsForPage(
+                                  highlightBoxes as Array<{ nodeId: string; page: number; bbox: [number, number, number, number] }>,
+                                  mindmapData,
+                                  pageNum,
+                                  scale,
+                                  612
+                                );
+                                const leftAnnotations = annotations.filter(a => a.side === 'left');
+                                const rightAnnotations = annotations.filter(a => a.side === 'right');
+
+                                return (
+                                  <>
+                                    {/* Left margin */}
+                                    {leftAnnotations.length > 0 && (
+                                      <div
+                                        className="absolute left-0 top-0 bottom-0 pointer-events-auto"
+                                        style={{ width: 32, marginLeft: -40 }}
+                                      >
+                                        {leftAnnotations.map((annotation) => (
+                                          <PdfAnnotation
+                                            key={annotation.nodeId}
+                                            data={annotation}
+                                            isExpanded={expandedAnnotationId === annotation.nodeId}
+                                            onToggle={() => handleAnnotationToggle(annotation.nodeId)}
+                                            noteCount={nodeNotes.filter(n => n.node_id === annotation.nodeId).length}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {/* Right margin */}
+                                    {rightAnnotations.length > 0 && (
+                                      <div
+                                        className="absolute right-0 top-0 bottom-0 pointer-events-auto"
+                                        style={{ width: 32, marginRight: -40 }}
+                                      >
+                                        {rightAnnotations.map((annotation) => (
+                                          <PdfAnnotation
+                                            key={annotation.nodeId}
+                                            data={annotation}
+                                            isExpanded={expandedAnnotationId === annotation.nodeId}
+                                            onToggle={() => handleAnnotationToggle(annotation.nodeId)}
+                                            noteCount={nodeNotes.filter(n => n.node_id === annotation.nodeId).length}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+                                  </>
+                                );
+                              })()}
+
                               <Page
                                 pageNumber={pageNum}
                                 scale={scale}
@@ -2338,15 +2489,19 @@ export default function PaperReadingPage() {
                                 renderAnnotationLayer={true}
                               />
 
-                              {/* Highlight overlay for this page */}
-                              {hasCoordinates && highlightBoxes
-                                .filter(box => box.page === pageNum && box.nodeId === selectedNodeId)
+                              {/* Highlight overlay for expanded annotation */}
+                              {hasCoordinates && expandedAnnotationId && highlightBoxes
+                                .filter(box => box.page === pageNum && box.nodeId === expandedAnnotationId)
                                 .map((box, index) => {
                                   const [xMin, yMin, xMax, yMax] = box.bbox;
                                   return (
                                     <div
                                       key={index}
-                                      onClick={() => handleHighlightClick(box.nodeId)}
+                                      data-highlight-overlay
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleAnnotationToggle(box.nodeId);
+                                      }}
                                       style={{
                                         position: 'absolute',
                                         left: `${xMin * scale}px`,
@@ -2361,7 +2516,7 @@ export default function PaperReadingPage() {
                                         zIndex: 10,
                                       }}
                                       className="hover:bg-accent-blue/30"
-                                      title="点击跳转到思维导图节点"
+                                      title="点击收起批注"
                                     />
                                   );
                                 })}
@@ -2398,6 +2553,179 @@ export default function PaperReadingPage() {
                 </div>
               </div>
             )}
+
+            {/* Bottom floating panel for expanded annotation */}
+            {expandedAnnotationId && (() => {
+              const expandedNode = mindmapData.find(n => (n.node_id || n.id) === expandedAnnotationId);
+              if (!expandedNode) return null;
+              const palette = getLevelPalette(expandedNode.level || 1);
+
+              return (
+                <div
+                  className="sticky bottom-0 z-40 pointer-events-auto -mx-4"
+                  style={{ width: 'calc(100% + 2rem)' }}
+                >
+                  <div
+                    className="shadow-2xl backdrop-blur-md overflow-hidden"
+                    style={{
+                      background: palette.background,
+                      borderTop: `1px solid ${palette.border}`,
+                      maxHeight: '33vh',
+                    }}
+                  >
+                    {/* Header */}
+                    <div
+                      className="px-4 py-3 flex items-center justify-between"
+                      style={{ borderBottom: `1px solid ${palette.border}` }}
+                    >
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <div
+                          className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
+                          style={{ background: palette.iconBg }}
+                        >
+                          <FileText className="w-4 h-4 text-white" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3
+                            className="text-sm font-semibold truncate"
+                            style={{ color: palette.text }}
+                          >
+                            {expandedNode.title || '未命名节点'}
+                          </h3>
+                          <span
+                            className="text-xs opacity-70"
+                            style={{ color: palette.accent }}
+                          >
+                            Level {expandedNode.level} · 第 {expandedNode.page_number || '?'} 页
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setExpandedAnnotationId(null)}
+                        className="p-2 rounded-lg hover:bg-white/10 transition-colors flex-shrink-0"
+                        style={{ color: palette.text }}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Content - User notes for this node */}
+                    <div
+                      className="px-4 py-3 overflow-y-auto"
+                      style={{ maxHeight: 'calc(33vh - 60px)' }}
+                    >
+                      {(() => {
+                        // Find user notes for this node
+                        const nodeId = expandedNode.node_id || expandedNode.id;
+                        const notes = nodeNotes.filter(n => n.node_id === nodeId);
+
+                        if (notes.length > 0) {
+                          return (
+                            <div className="space-y-3">
+                              {notes.map((note, idx) => (
+                                <div
+                                  key={note.id}
+                                  className="rounded-lg p-3"
+                                  style={{ background: 'rgba(255,255,255,0.05)' }}
+                                >
+                                  <div className="flex items-center gap-2 mb-2">
+                                    <div
+                                      className="w-5 h-5 rounded flex items-center justify-center"
+                                      style={{ background: palette.iconBg }}
+                                    >
+                                      <Pencil className="w-3 h-3 text-white" />
+                                    </div>
+                                    <span
+                                      className="text-xs font-medium"
+                                      style={{ color: palette.accent }}
+                                    >
+                                      {note.note_type === 'summary' ? '总结' : note.note_type === 'qa' ? '问答' : '笔记'} {idx + 1}
+                                    </span>
+                                    <span
+                                      className="text-xs opacity-40 ml-auto"
+                                      style={{ color: palette.text }}
+                                    >
+                                      {new Date(note.updated_at).toLocaleDateString()}
+                                    </span>
+                                    <button
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        try {
+                                          await noteAPI.delete(note.id);
+                                          setNodeNotes(prev => prev.filter(n => n.id !== note.id));
+                                          toast.success('笔记已删除');
+                                        } catch (err) {
+                                          console.error('Failed to delete note:', err);
+                                          toast.error('删除失败');
+                                        }
+                                      }}
+                                      className="p-1 rounded hover:bg-white/10 transition-colors opacity-40 hover:opacity-100"
+                                      style={{ color: palette.text }}
+                                      title="删除笔记"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  <div
+                                    className="text-sm leading-relaxed prose prose-sm prose-invert max-w-none"
+                                    style={{ color: palette.summary }}
+                                  >
+                                    <MarkdownRenderer content={note.note_text} />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        }
+
+                        // No user notes - show placeholder
+                        return (
+                          <div className="flex flex-col items-center justify-center py-6 text-center">
+                            <div
+                              className="w-12 h-12 rounded-xl flex items-center justify-center mb-3"
+                              style={{ background: 'rgba(255,255,255,0.05)' }}
+                            >
+                              <Pencil className="w-5 h-5 opacity-40" style={{ color: palette.accent }} />
+                            </div>
+                            <p
+                              className="text-sm opacity-60"
+                              style={{ color: palette.text }}
+                            >
+                              暂无笔记
+                            </p>
+                            <p
+                              className="text-xs opacity-40 mt-1"
+                              style={{ color: palette.text }}
+                            >
+                              选中此节点后，可在右侧对话区进行总结或问答
+                            </p>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Tags if available */}
+                      {expandedNode.tags && expandedNode.tags.length > 0 && (
+                        <div className="mt-3 pt-3 flex flex-wrap gap-1.5" style={{ borderTop: `1px solid ${palette.border}` }}>
+                          {expandedNode.tags.map((tag, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 rounded-full text-xs"
+                              style={{
+                                background: 'rgba(255,255,255,0.1)',
+                                color: palette.accent,
+                              }}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

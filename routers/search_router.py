@@ -49,7 +49,7 @@ class CreateTaskResponse(BaseModel):
 async def create_search_task(
     request: SearchRequest,
     current_user: User = Depends(get_current_user),
-    auth_result: dict = Depends(auth_integral_consume(event_value=1)),
+    auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_SEARCH)),
     search_service: SearchService = Depends(get_search_service)
 ):
     """

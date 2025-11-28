@@ -243,6 +243,16 @@ export interface MindmapArrow {
   created_at: string;
 }
 
+export interface NodeNote {
+  id: string;
+  paper_id: string;
+  node_id: string;
+  note_text: string;
+  note_type: 'note' | 'summary' | 'qa';
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Session {
   id: string;
   user_id: string;
@@ -494,6 +504,35 @@ export const mindmapAPI = {
   // 获取思维导图箭头
   getArrows: (paperId: string): Promise<any[]> =>
     api.get(`/mindmap/${paperId}/arrows`),
+};
+
+// 节点笔记API
+export const noteAPI = {
+  // 获取论文的所有笔记
+  getPaperNotes: (paperId: string): Promise<NodeNote[]> =>
+    api.get(`/mindmap/${paperId}/notes`),
+
+  // 获取特定节点的笔记
+  getNodeNotes: (paperId: string, nodeId: string): Promise<NodeNote[]> =>
+    api.get(`/mindmap/${paperId}/nodes/${nodeId}/notes`),
+
+  // 创建节点笔记
+  create: (paperId: string, nodeId: string, data: {
+    note_text: string;
+    note_type?: 'note' | 'summary' | 'qa';
+  }): Promise<NodeNote> =>
+    api.post(`/mindmap/${paperId}/nodes/${nodeId}/notes`, data),
+
+  // 更新节点笔记
+  update: (noteId: string, data: {
+    note_text: string;
+    note_type?: 'note' | 'summary' | 'qa';
+  }): Promise<NodeNote> =>
+    api.put(`/mindmap/notes/${noteId}`, data),
+
+  // 删除节点笔记
+  delete: (noteId: string): Promise<{ message: string }> =>
+    api.delete(`/mindmap/notes/${noteId}`),
 };
 
 // 对话API

@@ -7,9 +7,10 @@ import sys
 logger = logging.getLogger(__name__)
 sys.path.append('..')
 from database import get_db
-from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow
+from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow, NodeNote, PaperFigure
 from schemas import ParsePDFRequest, MindmapNodeResponse
 from auth import get_current_user, auth_integral_consume
+from config import settings
 from dependencies import get_mind_service
 from services.ai_service_client import AIServiceError
 from services.mind_service import MindService
@@ -75,6 +76,7 @@ def transform_mind_api_node(api_node: Dict, level: int, generate_node_id) -> Dic
         'content': api_node.get('sourceText', api_node.get('label', '')),
         'bounding_box': api_node.get('bbox', {}),
         'page_number': api_node.get('pages', [])[0] if api_node.get('pages') else None,
+        'source_ids': api_node.get('sourceId', []),  # e.g., ["P1.B3", "P1.B8"]
         'tags': None,  # Mind API doesn't provide tags
         'emoji': None, # Mind API doesn't provide emoji
         'children': [transform_mind_api_node(child, level + 1, generate_node_id) for child in api_node.get('children', [])]
@@ -128,6 +130,7 @@ async def process_nodes(
         title=node['topic'],
         content_path=content_path,  # 文件路径替代直接存储内容
         bounding_box_path=bounding_box_path,  # 文件路径替代直接存储边界框
+        source_ids=node.get('source_ids'),  # e.g., ["P1.B3", "P1.B8"]
         tags=node.get('tags'),
         emoji=node.get('emoji'),
         page_number=node.get('page_number'),
@@ -153,7 +156,7 @@ async def parse_pdf_to_mindmap(
     request: ParsePDFRequest,
     mind_service: MindService = Depends(get_mind_service),
     current_user: User = Depends(get_current_user),
-    auth_result: dict = Depends(auth_integral_consume(event_value=5)),
+    auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_MINDMAP)),
     db: Session = Depends(get_db)
 ):
     """
@@ -332,6 +335,7 @@ async def complete_mindmap_generation(
         db.query(MindmapNode).filter(MindmapNode.paper_id == paper_id).delete()
         db.query(MindmapSummary).filter(MindmapSummary.paper_id == paper_id).delete()
         db.query(MindmapArrow).filter(MindmapArrow.paper_id == paper_id).delete()
+        db.query(PaperFigure).filter(PaperFigure.paper_id == paper_id).delete()
 
         # 存储节点
         node_id_map = {}
@@ -439,6 +443,22 @@ async def complete_mindmap_generation(
         logger.info(f"Arrow generation complete: created {arrows_created} arrows")
         logger.debug("=" * 80)
 
+        # 存储提取的Figure元数据（用于图文总结功能）
+        figures_saved = 0
+        if mindmap_data.get('figures'):
+            for fig in mindmap_data['figures']:
+                new_figure = PaperFigure(
+                    paper_id=paper_id,
+                    figure_number=fig.get('figure_number', 0),
+                    image_path=fig.get('image_path', ''),
+                    caption=fig.get('caption'),
+                    page_number=fig.get('page_number'),
+                    source_id=fig.get('source_id')  # e.g., "P1.B5"
+                )
+                db.add(new_figure)
+                figures_saved += 1
+            logger.info(f"Saved {figures_saved} figures for paper {paper_id}")
+
         # 任务完成，清除 task_id
         paper.mindmap_task_id = None
         db.commit()
@@ -526,3 +546,173 @@ async def get_mindmap_arrows(
         logger.warning("No arrows found for this paper!")
 
     return arrows
+
+
+# ============== Node Notes API ==============
+
+@router.get("/{paper_id}/notes")
+async def get_paper_notes(
+    paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文的所有节点笔记"""
+    notes = db.query(NodeNote).filter(
+        NodeNote.paper_id == paper_id,
+        NodeNote.user_id == current_user.id
+    ).order_by(NodeNote.updated_at.desc()).all()
+
+    return [
+        {
+            "id": note.id,
+            "paper_id": note.paper_id,
+            "node_id": note.node_id,
+            "note_text": note.note_text,
+            "note_type": note.note_type,
+            "created_at": note.created_at.isoformat() if note.created_at else None,
+            "updated_at": note.updated_at.isoformat() if note.updated_at else None
+        }
+        for note in notes
+    ]
+
+
+@router.get("/{paper_id}/nodes/{node_id}/notes")
+async def get_node_notes(
+    paper_id: str,
+    node_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取特定节点的笔记"""
+    notes = db.query(NodeNote).filter(
+        NodeNote.paper_id == paper_id,
+        NodeNote.node_id == node_id,
+        NodeNote.user_id == current_user.id
+    ).order_by(NodeNote.updated_at.desc()).all()
+
+    return [
+        {
+            "id": note.id,
+            "paper_id": note.paper_id,
+            "node_id": note.node_id,
+            "note_text": note.note_text,
+            "note_type": note.note_type,
+            "created_at": note.created_at.isoformat() if note.created_at else None,
+            "updated_at": note.updated_at.isoformat() if note.updated_at else None
+        }
+        for note in notes
+    ]
+
+
+@router.post("/{paper_id}/nodes/{node_id}/notes")
+async def create_node_note(
+    paper_id: str,
+    node_id: str,
+    note_data: dict,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """创建节点笔记"""
+    # 验证论文存在
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    note_text = note_data.get("note_text", "").strip()
+    if not note_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="笔记内容不能为空"
+        )
+
+    new_note = NodeNote(
+        paper_id=paper_id,
+        node_id=node_id,
+        user_id=current_user.id,
+        note_text=note_text,
+        note_type=note_data.get("note_type", "note")
+    )
+    db.add(new_note)
+    db.commit()
+    db.refresh(new_note)
+
+    return {
+        "id": new_note.id,
+        "paper_id": new_note.paper_id,
+        "node_id": new_note.node_id,
+        "note_text": new_note.note_text,
+        "note_type": new_note.note_type,
+        "created_at": new_note.created_at.isoformat() if new_note.created_at else None,
+        "updated_at": new_note.updated_at.isoformat() if new_note.updated_at else None
+    }
+
+
+@router.put("/notes/{note_id}")
+async def update_node_note(
+    note_id: str,
+    note_data: dict,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """更新节点笔记"""
+    note = db.query(NodeNote).filter(
+        NodeNote.id == note_id,
+        NodeNote.user_id == current_user.id
+    ).first()
+
+    if not note:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="笔记不存在"
+        )
+
+    note_text = note_data.get("note_text", "").strip()
+    if not note_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="笔记内容不能为空"
+        )
+
+    note.note_text = note_text
+    if "note_type" in note_data:
+        note.note_type = note_data["note_type"]
+
+    db.commit()
+    db.refresh(note)
+
+    return {
+        "id": note.id,
+        "paper_id": note.paper_id,
+        "node_id": note.node_id,
+        "note_text": note.note_text,
+        "note_type": note.note_type,
+        "created_at": note.created_at.isoformat() if note.created_at else None,
+        "updated_at": note.updated_at.isoformat() if note.updated_at else None
+    }
+
+
+@router.delete("/notes/{note_id}")
+async def delete_node_note(
+    note_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """删除节点笔记"""
+    note = db.query(NodeNote).filter(
+        NodeNote.id == note_id,
+        NodeNote.user_id == current_user.id
+    ).first()
+
+    if not note:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="笔记不存在"
+        )
+
+    db.delete(note)
+    db.commit()
+
+    return {"message": "笔记已删除"}

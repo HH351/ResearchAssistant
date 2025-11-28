@@ -2,13 +2,15 @@
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from paperreader.api.routes import mindmap, summary
 from paperreader.api.models import ErrorResponse
-from paperreader.config import validate_config
+from paperreader.config import validate_config, settings
 from paperreader.utils.logging_config import setup_logging
 
 setup_logging()
@@ -64,6 +66,13 @@ def create_app() -> FastAPI:
     # Include routers
     app.include_router(mindmap.router, prefix="/api/v1", tags=["mindmap"])
     app.include_router(summary.router, prefix="/api/v1", tags=["summary"])
+
+    # Mount static files for serving extracted PDF images
+    # Images are stored in download_dir after MinerU extraction
+    download_path = Path(settings.download_dir)
+    download_path.mkdir(parents=True, exist_ok=True)  # Ensure directory exists
+    app.mount("/static/images", StaticFiles(directory=str(download_path)), name="images")
+    logger.info(f"Mounted static images directory: {download_path}")
 
     # Exception handlers
     @app.exception_handler(HTTPException)

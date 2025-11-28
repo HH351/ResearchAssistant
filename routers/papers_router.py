@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 import sys
 sys.path.append('..')
 from database import get_db
-from models import User, Paper, Workspace
+from models import User, Paper, Workspace, PaperFigure
 from schemas import PaperSearch, PaperCreate, PaperResponse, PaperUploadResponse
 from auth import get_current_user, auth_integral_consume
 from config import settings
@@ -651,5 +651,119 @@ async def get_pdf(
             "Access-Control-Allow-Credentials": "true",
             "Content-Length": str(content_length),
             "Access-Control-Expose-Headers": "Content-Length",
+        }
+    )
+
+
+@router.get("/{paper_id}/figures")
+async def get_paper_figures(
+    paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文的所有Figure元数据（用于图文总结）"""
+    # 验证论文存在
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 获取所有Figure
+    figures = db.query(PaperFigure).filter(
+        PaperFigure.paper_id == paper_id
+    ).order_by(PaperFigure.figure_number).all()
+
+    return {
+        "data": [
+            {
+                "id": fig.id,
+                "figure_number": fig.figure_number,
+                "image_url": f"/papers/{paper_id}/figures/{fig.id}",
+                "caption": fig.caption,
+                "page_number": fig.page_number
+            }
+            for fig in figures
+        ]
+    }
+
+
+@router.get("/{paper_id}/figures/{figure_id}")
+async def get_figure_image(
+    paper_id: str,
+    figure_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文Figure图片文件（用于图文总结的图片渲染）"""
+    # 验证论文存在
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 获取Figure记录
+    figure = db.query(PaperFigure).filter(
+        PaperFigure.id == figure_id,
+        PaperFigure.paper_id == paper_id
+    ).first()
+
+    if not figure:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Figure不存在"
+        )
+
+    # 检查图片文件是否存在
+    image_path = Path(figure.image_path)
+    if not image_path.exists():
+        logger.error(f"Figure image file not found: {image_path}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="图片文件不存在"
+        )
+
+    # 检测Content-Type
+    content_type = "image/png"  # 默认PNG
+    suffix = image_path.suffix.lower()
+    if suffix == ".jpg" or suffix == ".jpeg":
+        content_type = "image/jpeg"
+    elif suffix == ".gif":
+        content_type = "image/gif"
+    elif suffix == ".webp":
+        content_type = "image/webp"
+
+    return FileResponse(
+        path=str(image_path),
+        media_type=content_type,
+        headers={
+            "Cache-Control": "public, max-age=31536000",
         }
     )

@@ -78,7 +78,9 @@ async def generate_summary_stream(request: SummaryRequest):
     Returns:
         StreamingResponse: SSE stream with events as summary is generated
     """
-    logger.info(f"Received streaming summary request: style={request.style}, text_length={len(request.text)}")
+    logger.info(f"Received streaming summary request: style={request.style}, text_length={len(request.text)}, figures_count={len(request.figures) if request.figures else 0}")
+    if request.figures:
+        logger.info(f"Figures received: {request.figures[:2]}...")  # Log first 2 figures
 
     # Auto-truncate text if exceeds 200000 characters
     text = request.text
@@ -91,6 +93,7 @@ async def generate_summary_stream(request: SummaryRequest):
         text=text,
         style=request.style,
         language=request.language,
+        figures=request.figures,
     )
 
     # Initialize agent

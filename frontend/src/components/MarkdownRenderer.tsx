@@ -1,6 +1,7 @@
-import { memo } from 'react';
+import { memo, useState, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ImageOff } from 'lucide-react';
 
 interface MarkdownRendererProps {
   content: string;
@@ -100,6 +101,67 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         ),
         // 水平线
         hr: () => <hr className="border-zinc-700 my-3" />,
+        // 图片 - 支持图文总结的论文Figure
+        img: ({ src, alt }) => {
+          // 使用闭包来处理图片加载状态
+          const ImageComponent = () => {
+            const [isLoading, setIsLoading] = useState(true);
+            const [hasError, setHasError] = useState(false);
+
+            const handleLoad = useCallback(() => {
+              setIsLoading(false);
+            }, []);
+
+            const handleError = useCallback(() => {
+              setIsLoading(false);
+              setHasError(true);
+            }, []);
+
+            if (hasError) {
+              return (
+                <figure className="my-4 flex flex-col items-center">
+                  <div className="w-full max-w-md h-48 bg-zinc-800 rounded-lg flex flex-col items-center justify-center text-zinc-500 border border-zinc-700">
+                    <ImageOff className="w-8 h-8 mb-2" />
+                    <span className="text-xs">图片加载失败</span>
+                  </div>
+                  {alt && (
+                    <figcaption className="mt-2 text-xs text-zinc-400 text-center max-w-md">
+                      {alt}
+                    </figcaption>
+                  )}
+                </figure>
+              );
+            }
+
+            return (
+              <figure className="my-4 flex flex-col items-center">
+                {isLoading && (
+                  <div className="w-full max-w-md h-48 bg-zinc-800 rounded-lg animate-pulse flex items-center justify-center">
+                    <span className="text-xs text-zinc-500">加载中...</span>
+                  </div>
+                )}
+                <img
+                  src={src}
+                  alt={alt || ''}
+                  loading="lazy"
+                  onLoad={handleLoad}
+                  onError={handleError}
+                  className={`max-w-full h-auto rounded-lg border border-zinc-700 shadow-md ${
+                    isLoading ? 'hidden' : 'block'
+                  }`}
+                  style={{ maxHeight: '400px' }}
+                />
+                {alt && !isLoading && (
+                  <figcaption className="mt-2 text-xs text-zinc-400 text-center max-w-md">
+                    {alt}
+                  </figcaption>
+                )}
+              </figure>
+            );
+          };
+
+          return <ImageComponent />;
+        },
         // 表格
         table: ({ children }) => (
           <div className="overflow-x-auto my-2">
