@@ -47,14 +47,15 @@ import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { PdfAnnotation, processAnnotationsForPage, AnnotationData, getLevelPalette } from '../components/PdfAnnotation';
+import { shouldUseProxy, isLocalUrl, isAbsoluteHttpUrl } from '../lib/pdfCorsConfig';
 
 // Import Node Components
 import 'reactflow/dist/style.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 
-// Set up PDF.js worker - use reliable CDN
-pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+// Set up PDF.js worker - use version from react-pdf's bundled pdfjs to avoid version mismatch
+pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
 const nodeTypes = {
   custom: CustomNode,
@@ -470,7 +471,7 @@ export default function PaperReadingPage() {
   const PAGE_BUFFER = 3; // Render 3 pages before and after current page
   const [visiblePageRange, setVisiblePageRange] = useState<{ start: number; end: number }>({ start: 1, end: 1 });
 
-  // Fetch PDF: direct download for online sources, proxied JSON (base64) for local storage
+  // Fetch PDF with CORS blocklist optimization and streaming support
   useEffect(() => {
     let cancelled = false;
     let blobUrl: string | null = null;
@@ -483,35 +484,47 @@ export default function PaperReadingPage() {
         return;
       }
 
-      const isAbsoluteHttpUrl = /^https?:/i.test(pdfUrl);
-      const isDirectDownload = isAbsoluteHttpUrl && !pdfProxyFallbackUsed && pdfSourceType !== 'local';
+      // 使用CORS黑名单决定是否直接使用代理
+      const useProxyDirectly = !isAbsoluteHttpUrl(pdfUrl) ||
+                               isLocalUrl(pdfUrl) ||
+                               shouldUseProxy(pdfUrl) ||
+                               pdfProxyFallbackUsed ||
+                               pdfSourceType === 'local';
+
       setPdfLoading(true);
       setPdfError(null);
       setPdfLoadingProgress(0);
-      setPdfLoadingStatus('正在连接PDF源...');
+      setPdfLoadingStatus(useProxyDirectly ? '正在通过代理加载...' : '正在连接PDF源...');
 
       try {
-        // Fetch with streaming to track real progress
-        const fetchOptions: RequestInit = {
-          cache: 'no-store',
-        };
+        let fetchUrl = pdfUrl;
+        let isProxyMode = useProxyDirectly;
 
-        if (!isDirectDownload) {
-          fetchOptions.credentials = 'include';
-          fetchOptions.headers = {
-            'X-Requested-With': 'XMLHttpRequest'
-          };
+        // 如果使用代理模式，优先使用流式端点
+        if (isProxyMode && id) {
+          fetchUrl = `${API_BASE_URL}/papers/${id}/pdf/stream`;
         }
 
-        const response = await fetch(pdfUrl, fetchOptions);
+        const fetchOptions: RequestInit = {
+          credentials: 'include',
+        };
 
-        // If remote fetch fails (CORS/redirect) and we haven't tried proxy, switch to proxy once
-        if (isDirectDownload && (!response.ok || response.type === 'opaqueredirect')) {
+        const response = await fetch(fetchUrl, fetchOptions);
+
+        // If remote fetch fails (CORS/redirect) and we haven't tried proxy, switch to proxy
+        if (!isProxyMode && (!response.ok || response.type === 'opaqueredirect')) {
           if (id) {
             setPdfLoadingStatus('连接受限，切换代理加载...');
             setPdfProxyFallbackUsed(true);
-            setPdfUrl(`${API_BASE_URL}/papers/${id}/pdf`);
-            setPdfSourceType('local');
+            // 使用流式端点
+            fetchUrl = `${API_BASE_URL}/papers/${id}/pdf/stream`;
+            isProxyMode = true;
+            // 重新发起请求
+            const proxyResponse = await fetch(fetchUrl, { credentials: 'include' });
+            if (!proxyResponse.ok) {
+              throw new Error(`HTTP ${proxyResponse.status}`);
+            }
+            await processResponse(proxyResponse);
             return;
           }
         }
@@ -520,109 +533,73 @@ export default function PaperReadingPage() {
           throw new Error(`HTTP ${response.status}`);
         }
 
-        // Get total size from Content-Length header
-        const contentLength = response.headers.get('Content-Length');
-        const totalSize = contentLength ? parseInt(contentLength, 10) : 0;
+        await processResponse(response);
 
-        if (!response.body) {
-          throw new Error('Response body is null');
-        }
+        async function processResponse(resp: Response) {
+          const contentLength = resp.headers.get('Content-Length');
+          const totalSize = contentLength ? parseInt(contentLength, 10) : 0;
 
-        setPdfLoadingStatus('正在下载PDF数据...');
-        setPdfLoadingProgress(5);
+          if (!resp.body) {
+            throw new Error('Response body is null');
+          }
 
-        // Read the stream with progress tracking
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let receivedLength = 0;
+          setPdfLoadingStatus('正在下载PDF数据...');
+          setPdfLoadingProgress(5);
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          const reader = resp.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let receivedLength = 0;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (cancelled) return;
+
+            chunks.push(value);
+            receivedLength += value.length;
+
+            if (totalSize > 0) {
+              const progress = Math.min(Math.round((receivedLength / totalSize) * 90), 90);
+              setPdfLoadingProgress(progress);
+              const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
+              const totalMB = (totalSize / 1024 / 1024).toFixed(1);
+              setPdfLoadingStatus(`正在下载... ${sizeMB}MB / ${totalMB}MB`);
+            } else {
+              const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
+              setPdfLoadingStatus(`正在下载... 已接收 ${sizeMB}MB`);
+              const estimatedProgress = Math.min(Math.round((receivedLength / (5 * 1024 * 1024)) * 70), 70);
+              setPdfLoadingProgress(Math.max(10, estimatedProgress));
+            }
+          }
+
           if (cancelled) return;
 
-          chunks.push(value);
-          receivedLength += value.length;
+          setPdfLoadingStatus('正在处理PDF数据...');
+          setPdfLoadingProgress(92);
 
-          // Update progress based on actual bytes received
-          if (totalSize > 0) {
-            // Have Content-Length: show real percentage
-            const progress = Math.min(Math.round((receivedLength / totalSize) * 90), 90);
-            setPdfLoadingProgress(progress);
-            const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
-            const totalMB = (totalSize / 1024 / 1024).toFixed(1);
-            setPdfLoadingStatus(`正在下载... ${sizeMB}MB / ${totalMB}MB`);
-          } else {
-            // No Content-Length: show downloaded size
-            const sizeMB = (receivedLength / 1024 / 1024).toFixed(1);
-            setPdfLoadingStatus(`正在下载... 已接收 ${sizeMB}MB`);
-            // Estimate progress based on typical PDF sizes (assume ~5MB average)
-            const estimatedProgress = Math.min(Math.round((receivedLength / (5 * 1024 * 1024)) * 70), 70);
-            setPdfLoadingProgress(Math.max(10, estimatedProgress));
+          const allChunks = new Uint8Array(receivedLength);
+          let position = 0;
+          for (const chunk of chunks) {
+            allChunks.set(chunk, position);
+            position += chunk.length;
           }
-        }
 
-        if (cancelled) return;
-
-        setPdfLoadingStatus('正在处理PDF数据...');
-        setPdfLoadingProgress(92);
-
-        // Combine chunks into single array
-        const allChunks = new Uint8Array(receivedLength);
-        let position = 0;
-        for (const chunk of chunks) {
-          allChunks.set(chunk, position);
-          position += chunk.length;
-        }
-
-        if (isDirectDownload) {
+          // 直接创建Blob（流式端点返回二进制，无需Base64解码）
           const blob = new Blob([allChunks.buffer], { type: 'application/pdf' });
           blobUrl = URL.createObjectURL(blob);
           setPdfBlobUrl(blobUrl);
           setPdfError(null);
           setPdfLoadingStatus('正在解析PDF...');
           setPdfLoadingProgress(50);
-          return;
         }
-
-        // Parse JSON from proxied response data
-        const text = new TextDecoder().decode(allChunks);
-        const json = JSON.parse(text);
-        const base64Data = String(json?.data || '');
-
-        if (!base64Data) {
-          throw new Error('No PDF data in response');
-        }
-
-        setPdfLoadingStatus('正在解码PDF...');
-        setPdfLoadingProgress(95);
-
-        // Decode base64 in browser (IDM can't see this)
-        const binaryString = atob(base64Data);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
-
-        // Create blob from decoded bytes
-        const blob = new Blob([bytes.buffer], { type: 'application/pdf' });
-        blobUrl = URL.createObjectURL(blob);
-        setPdfBlobUrl(blobUrl);
-        setPdfError(null);
-        // 下载完成，进入 PDF 解析阶段（50-100%）
-        setPdfLoadingStatus('正在解析PDF...');
-        setPdfLoadingProgress(50);
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to load PDF:', error);
-          // If direct download fails due to CORS/redirect, fall back to proxy endpoint once
-          const shouldFallback = isAbsoluteHttpUrl && !pdfProxyFallbackUsed;
-          if (shouldFallback && id) {
+          // 如果直接下载失败，尝试代理
+          if (!pdfProxyFallbackUsed && id && isAbsoluteHttpUrl(pdfUrl)) {
             setPdfLoadingStatus('连接受限，切换代理加载...');
             setPdfProxyFallbackUsed(true);
-            setPdfUrl(`${API_BASE_URL}/papers/${id}/pdf`);
-            setPdfSourceType('local');
-            return;
+            return; // 会触发useEffect重新执行
           }
           setPdfError(error instanceof Error ? error.message : '加载PDF失败');
         }
@@ -652,7 +629,6 @@ export default function PaperReadingPage() {
   // PDF document load progress handler (50-100% range)
   const onDocumentLoadProgress = ({ loaded, total }: { loaded: number; total: number }) => {
     if (total > 0) {
-      // Map to 50-100% range
       const progress = 50 + Math.round((loaded / total) * 50);
       setPdfLoadingProgress(Math.min(progress, 99));
       const loadedMB = (loaded / 1024 / 1024).toFixed(1);
@@ -664,12 +640,17 @@ export default function PaperReadingPage() {
   // PDF document load success handler
   const onDocumentLoadSuccess = ({ numPages }: { numPages: number }) => {
     setNumPages(numPages);
-    // Initialize visible range to first page + buffer for smoother initial experience
     const initialEnd = Math.min(numPages, 1 + PAGE_BUFFER);
     setVisiblePageRange({ start: 1, end: initialEnd });
-    // PDF 完全加载成功
     setPdfLoadingProgress(100);
     setPdfLoadingStatus('加载完成');
+  };
+
+  // PDF document load error handler
+  const onDocumentLoadError = (error: Error) => {
+    console.error('PDF Document load error:', error);
+    setPdfError(`PDF渲染失败: ${error.message}`);
+    setPdfLoading(false);
   };
 
   // Zoom functions
@@ -2381,6 +2362,7 @@ export default function PaperReadingPage() {
                   file={pdfSource}
                   onLoadProgress={onDocumentLoadProgress}
                   onLoadSuccess={onDocumentLoadSuccess}
+                  onLoadError={onDocumentLoadError}
                   loading={
                     <div className="flex-1 flex items-center justify-center min-h-[400px]">
                       <div className="flex flex-col items-center gap-4 w-72">

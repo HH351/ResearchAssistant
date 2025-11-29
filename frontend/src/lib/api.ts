@@ -305,6 +305,7 @@ export interface IdeaTaskStatus {
 const normalizePaper = (paper: Paper): Paper => ({
   ...paper,
   effective_pdf_url: resolveApiAssetUrl(paper.effective_pdf_url),
+  has_pdf: paper.has_pdf ?? Boolean(paper.pdf_url || paper.pdf_storage_url),
   has_mindmap: paper.has_mindmap,
   mindmap_node_count: paper.mindmap_node_count,
 });

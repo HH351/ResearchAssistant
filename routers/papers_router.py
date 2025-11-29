@@ -157,8 +157,8 @@ def format_paper_response(paper: Paper) -> dict:
             authors = []
     
     # 确定 PDF 可用性和来源类型
-    has_pdf = bool(paper.pdf_file_path or paper.pdf_url)
-    if paper.pdf_file_path:
+    has_pdf = bool(paper.pdf_file_path or paper.pdf_storage_url or paper.pdf_url)
+    if paper.pdf_file_path or paper.pdf_storage_url:
         pdf_source_type = "local"
     elif paper.pdf_url:
         pdf_source_type = "remote"
@@ -652,6 +652,225 @@ async def get_pdf(
             "Content-Length": str(content_length),
             "Access-Control-Expose-Headers": "Content-Length",
         }
+    )
+
+
+@router.get("/{paper_id}/pdf/stream")
+async def get_pdf_stream(
+    paper_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """流式获取论文PDF文件（二进制格式，支持缓存和Range请求）
+
+    优化版本：
+    - 直接返回PDF二进制，无Base64编码开销
+    - 支持ETag和If-None-Match条件请求
+    - 支持Range请求实现断点续传
+    - 添加Cache-Control头支持浏览器缓存
+    """
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 动态CORS头
+    origin = request.headers.get("origin", "")
+    cors_header = origin if origin in settings.cors_origins_list else (
+        settings.cors_origins_list[0] if settings.cors_origins_list else "*"
+    )
+
+    # 优先使用本地文件
+    if paper.pdf_storage_url:
+        pdf_path = Path(paper.pdf_storage_url)
+        if pdf_path.exists():
+            try:
+                file_stat = pdf_path.stat()
+                file_size = file_stat.st_size
+                file_mtime = file_stat.st_mtime_ns
+
+                # 生成ETag
+                etag = f'"{file_mtime}-{file_size}"'
+
+                # 检查条件请求
+                if_none_match = request.headers.get("if-none-match")
+                if if_none_match and if_none_match == etag:
+                    from fastapi import Response
+                    return Response(
+                        status_code=304,
+                        headers={
+                            "ETag": etag,
+                            "Access-Control-Allow-Origin": cors_header,
+                            "Access-Control-Allow-Credentials": "true",
+                        }
+                    )
+
+                # 检查Range请求
+                range_header = request.headers.get("range")
+                if range_header:
+                    # 解析Range头
+                    range_match = re.match(r'bytes=(\d+)-(\d*)', range_header)
+                    if range_match:
+                        start = int(range_match.group(1))
+                        end_str = range_match.group(2)
+                        end = int(end_str) if end_str else file_size - 1
+
+                        # 确保范围有效
+                        if start >= file_size:
+                            raise HTTPException(
+                                status_code=416,
+                                detail="Range Not Satisfiable"
+                            )
+                        end = min(end, file_size - 1)
+                        content_length = end - start + 1
+
+                        def iter_file_range():
+                            with open(pdf_path, "rb") as f:
+                                f.seek(start)
+                                remaining = content_length
+                                while remaining > 0:
+                                    chunk_size = min(65536, remaining)  # 64KB chunks
+                                    chunk = f.read(chunk_size)
+                                    if not chunk:
+                                        break
+                                    remaining -= len(chunk)
+                                    yield chunk
+
+                        return StreamingResponse(
+                            iter_file_range(),
+                            status_code=206,
+                            media_type="application/pdf",
+                            headers={
+                                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                                "Content-Length": str(content_length),
+                                "Accept-Ranges": "bytes",
+                                "ETag": etag,
+                                "Cache-Control": "private, max-age=86400",
+                                "Access-Control-Allow-Origin": cors_header,
+                                "Access-Control-Allow-Credentials": "true",
+                                "Access-Control-Expose-Headers": "Content-Length, Content-Range, ETag",
+                            }
+                        )
+
+                # 完整文件响应
+                return FileResponse(
+                    pdf_path,
+                    media_type="application/pdf",
+                    headers={
+                        "Accept-Ranges": "bytes",
+                        "ETag": etag,
+                        "Cache-Control": "private, max-age=86400",
+                        "Content-Length": str(file_size),
+                        "Access-Control-Allow-Origin": cors_header,
+                        "Access-Control-Allow-Credentials": "true",
+                        "Access-Control-Expose-Headers": "Content-Length, ETag, Accept-Ranges",
+                    }
+                )
+            except Exception as e:
+                logger.error(f"读取本地PDF文件失败: {e}")
+                # 继续尝试远程URL
+
+    # 如果没有本地文件，代理远程URL（流式返回）
+    if paper.pdf_url:
+        try:
+            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+                response = await client.get(paper.pdf_url)
+                if response.status_code == 200:
+                    pdf_bytes = response.content
+                    content_length = len(pdf_bytes)
+
+                    # 为远程PDF生成ETag（基于内容长度和URL）
+                    import hashlib
+                    url_hash = hashlib.md5(paper.pdf_url.encode()).hexdigest()[:8]
+                    etag = f'"{url_hash}-{content_length}"'
+
+                    # 检查条件请求
+                    if_none_match = request.headers.get("if-none-match")
+                    if if_none_match and if_none_match == etag:
+                        from fastapi import Response
+                        return Response(
+                            status_code=304,
+                            headers={
+                                "ETag": etag,
+                                "Access-Control-Allow-Origin": cors_header,
+                                "Access-Control-Allow-Credentials": "true",
+                            }
+                        )
+
+                    # 支持Range请求
+                    range_header = request.headers.get("range")
+                    if range_header:
+                        range_match = re.match(r'bytes=(\d+)-(\d*)', range_header)
+                        if range_match:
+                            start = int(range_match.group(1))
+                            end_str = range_match.group(2)
+                            end = int(end_str) if end_str else content_length - 1
+
+                            if start >= content_length:
+                                raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+                            end = min(end, content_length - 1)
+                            range_length = end - start + 1
+
+                            return StreamingResponse(
+                                iter([pdf_bytes[start:end+1]]),
+                                status_code=206,
+                                media_type="application/pdf",
+                                headers={
+                                    "Content-Range": f"bytes {start}-{end}/{content_length}",
+                                    "Content-Length": str(range_length),
+                                    "Accept-Ranges": "bytes",
+                                    "ETag": etag,
+                                    "Cache-Control": "private, max-age=3600",
+                                    "Access-Control-Allow-Origin": cors_header,
+                                    "Access-Control-Allow-Credentials": "true",
+                                    "Access-Control-Expose-Headers": "Content-Length, Content-Range, ETag",
+                                }
+                            )
+
+                    # 分块流式返回
+                    CHUNK_SIZE = 65536  # 64KB chunks
+
+                    def generate_chunks():
+                        for i in range(0, content_length, CHUNK_SIZE):
+                            yield pdf_bytes[i:i + CHUNK_SIZE]
+
+                    return StreamingResponse(
+                        generate_chunks(),
+                        media_type="application/pdf",
+                        headers={
+                            "Accept-Ranges": "bytes",
+                            "ETag": etag,
+                            "Cache-Control": "private, max-age=3600",
+                            "Content-Length": str(content_length),
+                            "Access-Control-Allow-Origin": cors_header,
+                            "Access-Control-Allow-Credentials": "true",
+                            "Access-Control-Expose-Headers": "Content-Length, ETag, Accept-Ranges",
+                        }
+                    )
+                else:
+                    logger.error(f"远程PDF请求失败: {response.status_code} - {paper.pdf_url}")
+        except Exception as e:
+            logger.error(f"代理远程PDF失败: {e}")
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="PDF文件不存在或无法获取"
     )
 
 

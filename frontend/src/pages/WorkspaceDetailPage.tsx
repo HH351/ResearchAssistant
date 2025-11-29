@@ -385,7 +385,7 @@ export default function WorkspaceDetailPage() {
     const state = paperStates[paperId];
     const paper = papers.find(p => p.id === paperId);
 
-    if (paper && !paper.has_pdf) {
+    if (paper && paper.has_pdf === false) {
       return;
     }
 

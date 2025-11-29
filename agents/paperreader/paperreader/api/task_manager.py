@@ -20,10 +20,16 @@ logger = logging.getLogger(__name__)
 class TaskManager:
     """Manages PDF processing tasks in memory with automatic cleanup."""
 
+    # PDF处理是I/O密集型任务（等待外部API），可以设置较高并发
+    DEFAULT_MAX_WORKERS = 10
+
     def __init__(self):
         """Initialize task manager with in-memory store."""
         self.tasks: Dict[str, TaskStatusResponse] = {}
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="task_worker")
+        self.executor = ThreadPoolExecutor(
+            max_workers=self.DEFAULT_MAX_WORKERS,
+            thread_name_prefix="task_worker"
+        )
         self._setup_directories()
 
     def _setup_directories(self) -> None:
