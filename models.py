@@ -192,9 +192,10 @@ class Session(Base):
     node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="SET NULL"))
     conversation_type = Column(String(50), nullable=False, default="qa", index=True)
     title = Column(String(500), nullable=False, default="新会话")
+    summary_dismissed = Column(Boolean, default=False)  # 用户删除会话总结后标记为True，不再自动生成总结
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), index=True)
-    
+
     # 关系
     paper = relationship("Paper", back_populates="sessions")
     user = relationship("User", back_populates="sessions")
@@ -271,14 +272,16 @@ class NodeNote(Base):
     paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
     node_id = Column(String(50), nullable=False, index=True)  # LLM生成的node_id (如 "1-1", "2-3-1")
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(String(36), ForeignKey("sessions.id", ondelete="SET NULL"), index=True)  # 关联的会话ID
     note_text = Column(Text, nullable=False)
-    note_type = Column(String(50), default="note")  # note, summary, qa
+    note_type = Column(String(50), default="note")  # note, summary, qa, session_summary
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     # 关系
     paper = relationship("Paper", back_populates="node_notes")
     user = relationship("User", backref="node_notes")
+    session = relationship("Session", backref="session_notes")
 
 
 class PaperFigure(Base):

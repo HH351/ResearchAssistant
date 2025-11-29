@@ -248,7 +248,7 @@ export interface NodeNote {
   paper_id: string;
   node_id: string;
   note_text: string;
-  note_type: 'note' | 'summary' | 'qa';
+  note_type: 'note' | 'summary' | 'qa' | 'session_summary';
   created_at: string;
   updated_at: string;
 }
@@ -436,6 +436,12 @@ export const paperAPI = {
   delete: (id: string): Promise<void> =>
     api.delete(`/papers/${id}`),
 
+  // 更新论文信息
+  update: async (id: string, data: Partial<Pick<Paper, 'title' | 'abstract' | 'authors' | 'venue' | 'publication_year'>>): Promise<Paper> => {
+    const paper = await api.put<Paper>(`/papers/${id}`, data);
+    return normalizePaper(paper);
+  },
+
   // 上传论文PDF文件
   upload: async (workspaceId: string, files: File[]): Promise<{
     uploaded_count: number;
@@ -573,6 +579,22 @@ export const chatAPI = {
   // 获取对话历史
   getHistory: (sessionId: string): Promise<{ data: Conversation[] }> =>
     api.get(`/chat/history?session_id=${sessionId}`),
+
+  // 总结Session对话
+  summarizeSession: (sessionId: string): Promise<{
+    success: boolean;
+    message: string;
+    skipped?: boolean;
+    note?: {
+      id: string;
+      node_id: string;
+      session_id?: string;
+      note_text: string;
+      note_type: string;
+      created_at: string | null;
+      updated_at: string | null;
+    };
+  }> => api.post(`/chat/sessions/${sessionId}/summarize`, {}),
 };
 
 // 会话API

@@ -9,6 +9,7 @@ import EnhancedSearchResultCard from '../components/EnhancedSearchResultCard';
 import StructuredSearchForm from '../components/StructuredSearchForm';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
+import PaperActionMenu from '../components/PaperActionMenu';
 
 export default function WorkspaceDetailPage() {
   const { id } = useParams();
@@ -321,6 +322,43 @@ export default function WorkspaceDetailPage() {
     navigate(`/papers/${paperId}`);
   };
 
+  // 重命名论文
+  const handleRenamePaper = async (paperId: string, newTitle: string) => {
+    try {
+      const updatedPaper = await paperAPI.update(paperId, { title: newTitle });
+      setPapers(prevPapers =>
+        prevPapers.map(p => p.id === paperId ? updatedPaper : p)
+      );
+    } catch (error: any) {
+      console.error('重命名失败:', error);
+      setErrorMessage(error.message || '重命名失败，请稍后重试');
+      throw error;
+    }
+  };
+
+  // 删除论文
+  const handleDeletePaper = async (paperId: string) => {
+    try {
+      await paperAPI.delete(paperId);
+      setPapers(prevPapers => prevPapers.filter(p => p.id !== paperId));
+      // 清理相关状态
+      setPaperStates(prev => {
+        const newStates = { ...prev };
+        delete newStates[paperId];
+        return newStates;
+      });
+      setPaperProgress(prev => {
+        const newProgress = { ...prev };
+        delete newProgress[paperId];
+        return newProgress;
+      });
+    } catch (error: any) {
+      console.error('删除失败:', error);
+      setErrorMessage(error.message || '删除失败，请稍后重试');
+      throw error;
+    }
+  };
+
   if (!workspace) {
     return (
       <div className="min-h-screen bg-dark-base flex items-center justify-center">
@@ -538,10 +576,18 @@ export default function WorkspaceDetailPage() {
                       }`}
                       onClick={() => handlePaperClick(paper.id)}
                     >
-                      {/* Title */}
-                      <h3 className="text-sm font-medium text-zinc-200 leading-relaxed line-clamp-2 mb-2 group-hover:text-zinc-100 transition-colors">
-                        {paper.title}
-                      </h3>
+                      {/* Title with Action Menu */}
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <h3 className="text-sm font-medium text-zinc-200 leading-relaxed line-clamp-2 group-hover:text-zinc-100 transition-colors flex-1">
+                          {paper.title}
+                        </h3>
+                        <PaperActionMenu
+                          paperId={paper.id}
+                          paperTitle={paper.title}
+                          onRename={handleRenamePaper}
+                          onDelete={handleDeletePaper}
+                        />
+                      </div>
 
                       {/* Authors & Year */}
                       {(paper.authors || paper.publication_year) && (

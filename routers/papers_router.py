@@ -397,6 +397,47 @@ async def get_workspace_papers(
     papers = db.query(Paper).filter(Paper.workspace_id == workspace_id).all()
     return {'data': [format_paper_response(paper) for paper in papers]}
 
+@router.put("/{paper_id}")
+async def update_paper(
+    paper_id: str,
+    update_data: dict,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """更新论文信息（重命名等）"""
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限更新该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权更新该论文"
+        )
+
+    # 允许更新的字段
+    allowed_fields = {'title', 'abstract', 'authors', 'venue', 'publication_year'}
+
+    for field, value in update_data.items():
+        if field in allowed_fields and hasattr(paper, field):
+            setattr(paper, field, value)
+
+    db.commit()
+    db.refresh(paper)
+
+    logger.info(f"论文更新成功，ID: {paper.id}")
+    return format_paper_response(paper)
+
+
 @router.delete("/{paper_id}")
 async def delete_paper(
     paper_id: str,

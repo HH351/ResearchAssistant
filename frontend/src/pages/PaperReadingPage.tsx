@@ -922,6 +922,7 @@ export default function PaperReadingPage() {
   // Summary state
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryActiveStyle, setSummaryActiveStyle] = useState<'blog' | 'beginner' | 'professional' | null>(null);
+  const [sessionSummarizing, setSessionSummarizing] = useState(false);  // 会话总结进行中
 
   // Highlight state
   const [highlightBoxes, setHighlightBoxes] = useState<HighlightBox[]>([]);
@@ -1560,6 +1561,81 @@ export default function PaperReadingPage() {
       setSessions(originalSessions); // Revert on error
       toast.error('重命名会话失败，请重试。');
     }
+  };
+
+  // 总结当前Session的辅助函数
+  const summarizeCurrentSession = async (): Promise<void> => {
+    if (!currentSessionId || chatMessages.length < 2) return;
+
+    setSessionSummarizing(true);
+    const toastId = toast.loading('正在总结会话...');
+
+    try {
+      console.log('[Session] Summarizing current session:', currentSessionId);
+      const result = await chatAPI.summarizeSession(currentSessionId);
+
+      if (result.success && !result.skipped && result.note) {
+        const note = result.note;
+        const newNote: NodeNote = {
+          id: note.id,
+          paper_id: id!,
+          node_id: note.node_id,
+          note_text: note.note_text,
+          note_type: note.note_type as 'note' | 'summary' | 'qa' | 'session_summary',
+          created_at: note.created_at || new Date().toISOString(),
+          updated_at: note.updated_at || new Date().toISOString()
+        };
+
+        // 检查是否已存在该笔记（根据note id）
+        setNodeNotes(prev => {
+          const existingIndex = prev.findIndex(n => n.id === note.id);
+          if (existingIndex >= 0) {
+            // 更新现有笔记
+            const updated = [...prev];
+            updated[existingIndex] = newNote;
+            console.log('[Session] Summary updated successfully');
+            return updated;
+          } else {
+            // 添加新笔记到最前面
+            console.log('[Session] Summary created successfully');
+            return [newNote, ...prev];
+          }
+        });
+        toast.success('会话总结已保存', { id: toastId });
+      } else if (result.skipped) {
+        console.log('[Session] Summary skipped:', result.message);
+        toast.dismiss(toastId);
+      }
+    } catch (error: any) {
+      // 总结失败不阻断后续操作，显示错误提示
+      const errorMsg = error?.response?.data?.detail || error?.message || '未知错误';
+      console.error('[Session] Failed to summarize session:', errorMsg, error);
+      toast.error(`会话总结失败: ${errorMsg}`, { id: toastId });
+    } finally {
+      setSessionSummarizing(false);
+    }
+  };
+
+  // 切换Session时自动总结当前Session
+  const handleSessionSwitch = async (newSessionId: string) => {
+    if (newSessionId === currentSessionId || sessionSummarizing) return;
+
+    // 先总结当前Session
+    await summarizeCurrentSession();
+
+    // 切换到新Session
+    setCurrentSessionId(newSessionId);
+  };
+
+  // 创建新Session时先总结当前Session
+  const handleCreateNewSession = async () => {
+    if (sessionSummarizing) return;
+
+    // 先总结当前Session
+    await summarizeCurrentSession();
+
+    // 创建新Session
+    await createNewSession();
   };
 
   // Handle ask question with streaming
@@ -2599,7 +2675,17 @@ export default function PaperReadingPage() {
                       {(() => {
                         // Find user notes for this node
                         const nodeId = expandedNode.node_id || expandedNode.id;
-                        const notes = nodeNotes.filter(n => n.node_id === nodeId);
+                        // 排序：session_summary在最前面，然后按时间倒序
+                        const noteTypeOrder = { 'session_summary': 0, 'summary': 1, 'qa': 2, 'note': 3 };
+                        const notes = nodeNotes
+                          .filter(n => n.node_id === nodeId)
+                          .sort((a, b) => {
+                            const orderA = noteTypeOrder[a.note_type] ?? 4;
+                            const orderB = noteTypeOrder[b.note_type] ?? 4;
+                            if (orderA !== orderB) return orderA - orderB;
+                            // 同类型按时间倒序
+                            return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+                          });
 
                         if (notes.length > 0) {
                           return (
@@ -2621,7 +2707,7 @@ export default function PaperReadingPage() {
                                       className="text-xs font-medium"
                                       style={{ color: palette.accent }}
                                     >
-                                      {note.note_type === 'summary' ? '总结' : note.note_type === 'qa' ? '问答' : '笔记'} {idx + 1}
+                                      {note.note_type === 'session_summary' ? '会话总结' : note.note_type === 'summary' ? '总结' : note.note_type === 'qa' ? '问答' : '笔记'} {idx + 1}
                                     </span>
                                     <span
                                       className="text-xs opacity-40 ml-auto"
@@ -2833,9 +2919,10 @@ export default function PaperReadingPage() {
                   </span>
                   <div className={`flex items-center ${sessionsCollapsed ? 'w-full justify-center' : 'gap-1'}`}>
                     <button
-                      onClick={() => createNewSession()}
-                      className={`w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'}`}
-                      title="新建会话"
+                      onClick={() => handleCreateNewSession()}
+                      disabled={sessionSummarizing}
+                      className={`w-7 h-7 rounded-lg bg-dark-elevated hover:bg-dark-hover items-center justify-center transition-colors ${sessionsCollapsed ? 'hidden' : 'flex'} ${sessionSummarizing ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      title={sessionSummarizing ? '正在总结会话...' : '新建会话'}
                     >
                       <Plus className="w-4 h-4 text-zinc-500" />
                     </button>
@@ -2876,7 +2963,7 @@ export default function PaperReadingPage() {
                         }`}
                         onClick={() => {
                           if (editingSessionId !== session.id) {
-                            setCurrentSessionId(session.id);
+                            handleSessionSwitch(session.id);
                           }
                         }}
                       >

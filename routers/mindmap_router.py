@@ -7,7 +7,7 @@ import sys
 logger = logging.getLogger(__name__)
 sys.path.append('..')
 from database import get_db
-from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow, NodeNote, PaperFigure
+from models import User, Paper, MindmapNode, MindmapSummary, MindmapArrow, NodeNote, PaperFigure, Session as SessionModel
 from schemas import ParsePDFRequest, MindmapNodeResponse
 from auth import get_current_user, auth_integral_consume
 from config import settings
@@ -700,7 +700,11 @@ async def delete_node_note(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """删除节点笔记"""
+    """删除节点笔记
+
+    如果删除的是会话总结类型的笔记（session_summary），则标记该会话为 summary_dismissed，
+    表示用户不想要这个会话的自动总结。
+    """
     note = db.query(NodeNote).filter(
         NodeNote.id == note_id,
         NodeNote.user_id == current_user.id
@@ -711,6 +715,12 @@ async def delete_node_note(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="笔记不存在"
         )
+
+    # 如果是会话总结类型的笔记，标记对应会话为已忽略
+    if note.note_type == "session_summary" and note.session_id:
+        session = db.query(SessionModel).filter(SessionModel.id == note.session_id).first()
+        if session:
+            session.summary_dismissed = True
 
     db.delete(note)
     db.commit()
