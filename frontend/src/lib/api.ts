@@ -370,7 +370,7 @@ export interface SearchResult {
 
 export interface TaskStatus {
   task_id: string;
-  status: 'created' | 'parsing' | 'searching' | 'ranking' | 'completed' | 'failed';
+  status: 'created' | 'parsing' | 'searching' | 'ranking' | 'completed' | 'failed' | 'queued' | 'running';
   progress?: {
     overall_percent: number;
     stage: string;
@@ -384,6 +384,11 @@ export interface TaskStatus {
   };
   results?: any;
   error?: string;
+  // Queue-related fields (when ENABLE_TASK_QUEUE=true)
+  search_task_id?: string;  // The actual search agent task ID after queue processing
+  queue_position?: number;
+  estimated_wait_seconds?: number;
+  message?: string;
 }
 
 export interface CreateTaskResponse {

@@ -205,9 +205,9 @@ export default function WorkspaceDetailPage() {
 
     try {
       const createResponse = await searchAPI.createTask(queryToSearch, 10, id);
-      const taskId = createResponse.task_id;
+      let currentTaskId = createResponse.task_id;
 
-      console.log(`搜索任务已创建: ${taskId}`);
+      console.log(`搜索任务已创建: ${currentTaskId}`);
 
       const pollInterval = 1000;
       const maxPolls = 120;
@@ -217,12 +217,22 @@ export default function WorkspaceDetailPage() {
         try {
           pollCount++;
 
-          const status = await searchAPI.getTaskStatus(taskId);
+          const status = await searchAPI.getTaskStatus(currentTaskId);
 
           console.log(`任务进度: ${status.status} - ${status.progress?.overall_percent || 0}%`);
 
           setTaskStatus(status);
 
+          // Handle queue task completion - switch to polling actual search task
+          if (status.status === 'completed' && status.search_task_id && !status.results) {
+            console.log(`队列任务完成，切换到搜索代理任务: ${status.search_task_id}`);
+            currentTaskId = status.search_task_id;
+            pollCount = 0;  // Reset poll count for the new task
+            setTimeout(pollProgress, pollInterval);
+            return;
+          }
+
+          // Handle search agent task completion with results
           if (status.status === 'completed') {
             if (status.results?.results) {
               const papers = status.results.results;
@@ -240,7 +250,7 @@ export default function WorkspaceDetailPage() {
           }
 
           if (status.status === 'failed') {
-            const errorMsg = status.error || '搜索失败，请重试';
+            const errorMsg = status.error || status.message || '搜索失败，请重试';
             console.error('搜索任务失败:', errorMsg);
             setErrorMessage(errorMsg);
             setSearchResults([]);
@@ -258,6 +268,7 @@ export default function WorkspaceDetailPage() {
             return;
           }
 
+          // Continue polling for queued, running, or in-progress states
           setTimeout(pollProgress, pollInterval);
         } catch (error: any) {
           console.error('轮询任务状态失败:', error);
