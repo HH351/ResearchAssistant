@@ -225,9 +225,15 @@ async def get_task_status(
                 detail="任务不存在"  # 不透露任务存在
             )
 
+        # Get external_task_id from config (for queue-submitted tasks)
+        # Queue tasks store Idea API task ID in config['external_task_id']
+        # Direct tasks use task_id directly
+        config = local_task.config or {}
+        external_task_id = config.get('external_task_id', task_id)
+
         # 从Idea API获取最新状态
-        status_response = await idea_service.get_task_status(task_id)
-        logger.info(f"Idea API status response for {task_id}: status={status_response.get('status')}, progress={status_response.get('current_progress')[:100] if status_response.get('current_progress') else None}")
+        status_response = await idea_service.get_task_status(external_task_id)
+        logger.info(f"Idea API status response for {external_task_id}: status={status_response.get('status')}, progress={status_response.get('current_progress')[:100] if status_response.get('current_progress') else None}")
 
         # 更新本地任务记录
         local_task.status = status_response.get('status', local_task.status)
@@ -241,7 +247,7 @@ async def get_task_status(
         db.refresh(local_task)
 
         return TaskStatusResponse(
-            task_id=task_id,
+            task_id=task_id,  # Return the queue task_id that frontend expects
             status=local_task.status,
             current_progress=local_task.current_progress,
             current_ideas=status_response.get('current_ideas'),
@@ -310,9 +316,13 @@ async def submit_task_feedback(
                 detail="任务状态不是 awaiting_feedback"
             )
 
+        # Get external_task_id from config (for queue-submitted tasks)
+        config = local_task.config or {}
+        external_task_id = config.get('external_task_id', task_id)
+
         # 提交反馈到Idea API
         feedback_response = await idea_service.submit_feedback(
-            task_id=task_id,
+            task_id=external_task_id,
             feedback=request.feedback
         )
 

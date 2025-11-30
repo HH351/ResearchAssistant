@@ -133,6 +133,7 @@ def download_pdf_with_aria2(
     cmd = [
         "aria2c",
         "--continue=true",  # 断点续传
+        "--all-proxy=http://127.0.0.1:7890",
         f"--max-connection-per-server={connections}",
         f"--split={split}",
         "--min-split-size=1M",

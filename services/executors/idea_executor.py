@@ -21,6 +21,9 @@ async def idea_executor(task: QueuedTask) -> Any:
     This executor submits the task to Idea API and creates
     a local IdeaGenerationTask record.
 
+    IMPORTANT: Uses queue task_id for local record to enable frontend polling.
+    The Idea API's task_id is stored in config['external_task_id'].
+
     Args:
         task: QueuedTask with params containing:
             - task_config: Dict with task_description, domain, background, constraints
@@ -41,30 +44,38 @@ async def idea_executor(task: QueuedTask) -> Any:
 
     try:
         # Submit to Idea API
-        idea_task_id = await idea_service.submit_task(task_config)
+        idea_api_task_id = await idea_service.submit_task(task_config)
 
-        # Create local task record using a new session
+        # Store Idea API task ID in config for later status queries
+        config_with_external_id = {
+            **task_config,
+            'external_task_id': idea_api_task_id
+        }
+
+        # Create local task record using QUEUE task_id (not Idea API task_id)
+        # This enables frontend polling with the queue-generated ID
         db = SessionLocal()
         try:
             local_task = IdeaGenerationTask(
-                task_id=idea_task_id,
+                task_id=task.task_id,  # Use queue task_id for frontend polling
                 user_id=user_db_id,
                 workspace_id=workspace_id,
                 status='pending',
-                config=task_config,
+                config=config_with_external_id,
                 current_progress=None,
                 ideas_result=None
             )
             db.add(local_task)
             db.commit()
-            logger.info(f"Created IdeaGenerationTask: local_id={local_task.id}, idea_task_id={idea_task_id}")
+            logger.info(f"Created IdeaGenerationTask: local_id={local_task.id}, queue_task_id={task.task_id}, idea_api_task_id={idea_api_task_id}")
         finally:
             db.close()
 
-        logger.info(f"Idea executor completed: task_id={task.task_id}, idea_task_id={idea_task_id}")
+        logger.info(f"Idea executor completed: queue_task_id={task.task_id}, idea_api_task_id={idea_api_task_id}")
 
         return {
-            'idea_task_id': idea_task_id,
+            'idea_task_id': idea_api_task_id,
+            'queue_task_id': task.task_id,
             'status': 'submitted'
         }
 
