@@ -470,14 +470,14 @@ export const paperAPI = {
 // 思维导图API
 export const mindmapAPI = {
   // 解析PDF生成思维导图（异步模式，立即返回task_id）
-  parse: (paperId: string, pdfUrl: string): Promise<{
+  parse: (paperId: string, pdfUrl: string, force: boolean = false): Promise<{
     data: {
       task_id: string;
       status: string;
       message: string;
     }
   }> =>
-    api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl }),
+    api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl, force }),
 
   // 查询思维导图生成进度
   getProgress: (taskId: string): Promise<{

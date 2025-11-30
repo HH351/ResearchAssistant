@@ -63,34 +63,40 @@ interface PdfAnnotationProps {
   noteCount?: number;
 }
 
-// Simple annotation marker - just an icon in the margin
+// Simple annotation marker - positioned inside page margins
 export const PdfAnnotation = ({ data, isExpanded, onToggle, noteCount = 0 }: PdfAnnotationProps) => {
   const palette = useMemo(() => getLevelPalette(data.level), [data.level]);
   const isRight = data.side === 'right';
 
   return (
     <div
-      className={`absolute cursor-pointer transition-all duration-150 z-20 ${isRight ? 'right-0' : 'left-0'}`}
+      className={`absolute cursor-pointer transition-all duration-200 z-20 ${isRight ? 'right-0' : 'left-0'}`}
       style={{ top: data.yPosition }}
       onClick={onToggle}
       title={data.title}
     >
       <div className="relative">
         <div
-          className={`w-6 h-6 rounded-md flex items-center justify-center shadow-md hover:scale-110 transition-transform ${
-            isExpanded ? 'ring-2 ring-white/50 scale-110' : ''
+          className={`w-7 h-7 rounded-lg flex items-center justify-center shadow-lg hover:scale-110 transition-all duration-200 backdrop-blur-sm ${
+            isExpanded ? 'ring-2 ring-white/60 scale-110 shadow-xl' : 'opacity-90 hover:opacity-100'
           }`}
           style={{
-            background: palette.iconBg,
-            border: `1px solid ${palette.border}`,
+            background: `linear-gradient(135deg, ${palette.iconBg}, ${palette.iconBg}dd)`,
+            border: `1.5px solid ${palette.border}`,
+            boxShadow: isExpanded
+              ? `0 4px 12px ${palette.iconBg}60, 0 0 0 2px ${palette.iconBg}30`
+              : `0 2px 8px rgba(0,0,0,0.3)`,
           }}
         >
-          <FileText className="w-3.5 h-3.5 text-white" />
+          <FileText className="w-4 h-4 text-white drop-shadow-sm" />
         </div>
         {noteCount > 0 && (
           <div
-            className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center text-[10px] font-bold text-white shadow-sm"
-            style={{ background: '#ef4444' }}
+            className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-[10px] font-bold text-white shadow-md"
+            style={{
+              background: 'linear-gradient(135deg, #ef4444, #dc2626)',
+              border: '1.5px solid rgba(255,255,255,0.3)',
+            }}
           >
             {noteCount > 99 ? '99+' : noteCount}
           </div>

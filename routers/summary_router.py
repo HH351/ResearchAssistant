@@ -130,6 +130,9 @@ def fetch_paper_figures(
 
     If node_id is provided, only returns figures whose source_id falls within
     the source_id range of that node and its children. Otherwise returns all figures.
+
+    Image URLs are constructed as backend proxy endpoints (/papers/{paper_id}/figures/{fig_id})
+    to avoid CORS issues and ensure accessibility in production deployments.
     """
     import logging
     _logger = logging.getLogger(__name__)
@@ -151,13 +154,13 @@ def fetch_paper_figures(
             _logger.warning(f"No source_ids found for node {node_id}, returning no figures")
             figures = []
 
-    # Build full paperreader URL for images
-    paperreader_base = f"http://{settings.MIND_API_HOST}:{settings.MIND_API_PORT}"
-
+    # Build image URLs using main backend proxy endpoints
+    # This avoids CORS issues and ensures accessibility in production
+    # Note: Backend routes use /api prefix, so full path is /api/papers/...
     result = [
         {
             "figure_number": fig.figure_number,
-            "image_url": f"{paperreader_base}{fig.image_path}",
+            "image_url": f"/api/papers/{paper_id}/figures/{fig.id}?compress=1&quality=75&max_width=800",
             "caption": fig.caption,
             "page_number": fig.page_number
         }

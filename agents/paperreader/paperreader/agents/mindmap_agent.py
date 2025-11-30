@@ -57,6 +57,7 @@ from paperreader.parsers.sttf_builder import build_sttf_full_text
 from paperreader.utils.traceability import build_source_map
 from paperreader.utils.pdf_downloader import (
     download_pdf_from_url,
+    is_aria2_available,
     PDFDownloadError,
     FileSizeExceededError,
     InvalidContentTypeError,
@@ -306,11 +307,23 @@ class MindmapAgent:
                 # URL workflow: Download PDF first, then use file upload
                 logger.info(f"URL detected: downloading PDF from {state.pdf_source}")
 
+                # Log aria2 availability
+                if settings.pdf_download_use_aria2:
+                    if is_aria2_available():
+                        logger.info("Using aria2 for fast download with resume support")
+                    else:
+                        logger.warning("aria2 not available, falling back to requests")
+
                 try:
-                    # Download PDF to temporary directory
+                    # Download PDF to temporary directory with configurable options
                     temp_file = download_pdf_from_url(
-                        state.pdf_source,
-                        Path(settings.download_dir)
+                        url=state.pdf_source,
+                        temp_dir=Path(settings.download_dir),
+                        timeout=settings.pdf_download_timeout,
+                        use_aria2=settings.pdf_download_use_aria2,
+                        aria2_connections=settings.aria2_connections,
+                        aria2_max_tries=settings.aria2_max_tries,
+                        aria2_retry_wait=settings.aria2_retry_wait,
                     )
                     state.temp_download_path = temp_file
                     logger.info(f"PDF downloaded to temporary file: {temp_file}")

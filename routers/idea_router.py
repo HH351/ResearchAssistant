@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 import logging
 import sys
@@ -16,6 +17,7 @@ from dependencies import get_idea_service, get_search_service
 from services.idea_service import IdeaService
 from services.search_service import SearchService
 from services.ai_service_client import AIServiceError, ServiceTimeoutError, ServiceRateLimitError, ServiceError, ServiceClientError
+from services.task_queue import QueueFullError
 from typing import List
 import uuid
 
@@ -31,7 +33,13 @@ async def generate_ai_ideas(
     auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_IDEA_GENERATE)),
     db: Session = Depends(get_db)
 ):
-    """提交研究想法生成任务到Idea API（基于单篇论文）"""
+    """
+    提交研究想法生成任务到Idea API（基于单篇论文）
+
+    当任务队列启用时，返回值包含队列位置信息：
+    - queue_position: 当前队列位置 (1表示即将处理)
+    - estimated_wait_seconds: 预估等待时间
+    """
     try:
         # 验证论文存在
         paper = db.query(Paper).filter(Paper.id == request.paper_id).first()
@@ -56,7 +64,17 @@ async def generate_ai_ideas(
 
         logger.info(f"Submitting idea generation task for paper: {paper.title[:50]}...")
 
-        # 提交任务到Idea API
+        # Check if task queue is enabled
+        if settings.ENABLE_TASK_QUEUE:
+            return await _submit_idea_via_queue(
+                paper_id=request.paper_id,
+                task_config=task_config,
+                user_id=current_user.user_id,
+                user_db_id=current_user.id,
+                workspace_id=paper.workspace_id
+            )
+
+        # Direct submission (queue disabled)
         idea_task_id = await idea_service.submit_task(task_config)
 
         # 创建本地任务记录
@@ -81,6 +99,17 @@ async def generate_ai_ideas(
             status_url=f"/api/v1/ideas/tasks/{idea_task_id}"
         )
 
+    except QueueFullError:
+        # Return 503 with Retry-After header when queue is full
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "服务繁忙，请稍后重试",
+                "retry_after": 120,
+                "message": "当前想法生成任务队列已满，请120秒后重试"
+            },
+            headers={"Retry-After": "120"}
+        )
     except ServiceTimeoutError as e:
         logger.error(f"Idea API timeout: {str(e)}")
         raise HTTPException(
@@ -111,12 +140,61 @@ async def generate_ai_ideas(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"生成想法失败: {str(e)}"
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Unexpected error in generate_ai_ideas: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"生成想法失败: {str(e)}"
         )
+
+
+async def _submit_idea_via_queue(
+    paper_id: str,
+    task_config: dict,
+    user_id: str,
+    user_db_id: str,
+    workspace_id: str
+) -> IdeaGenerationTaskResponse:
+    """Submit idea generation task via queue system."""
+    from services.task_queue_manager import get_queue_manager
+
+    queue_manager = get_queue_manager()
+
+    # Submit to queue
+    result = await queue_manager.submit(
+        task_type="idea",
+        user_id=user_id,
+        resource_id=paper_id,
+        params={
+            "paper_id": paper_id,
+            "task_config": task_config,
+            "user_db_id": user_db_id,
+            "workspace_id": workspace_id
+        }
+    )
+
+    # Build response with queue info
+    message = result.message
+    if result.is_duplicate:
+        message = '已有相同任务在处理中'
+
+    # Add queue position to message if available
+    if result.queue_position and result.queue_position > 1:
+        message = f"任务排队中，前方还有 {result.queue_position - 1} 个任务"
+
+    response = IdeaGenerationTaskResponse(
+        task_id=result.task_id,
+        message=message,
+        status_url=f"/api/ideas/tasks/{result.task_id}"
+    )
+
+    # Note: IdeaGenerationTaskResponse schema may need to be extended
+    # to include queue_position and estimated_wait_seconds
+    # For now, we include the info in the message
+
+    return response
 
 
 @router.get("/tasks/{task_id}", response_model=TaskStatusResponse)

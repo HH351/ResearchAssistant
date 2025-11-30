@@ -965,10 +965,23 @@ async def get_paper_figures(
 async def get_figure_image(
     paper_id: str,
     figure_id: str,
+    compress: int = 0,  # 1 = enable compression
+    quality: int = 75,  # JPEG/WebP quality (1-100)
+    max_width: int = 800,  # Max width for resizing (0 = no limit)
+    format: str = "webp",  # Output format: webp, jpeg, png
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """获取论文Figure图片文件（用于图文总结的图片渲染）"""
+    """获取论文Figure图片文件（用于图文总结的图片渲染）
+
+    支持图片压缩以加快传输速度：
+    - compress=1: 启用压缩
+    - quality: 压缩质量 (1-100, 默认75)
+    - max_width: 最大宽度 (默认800, 0=不限制)
+    - format: 输出格式 (webp/jpeg/png, 默认webp)
+
+    WebP 格式比 JPEG 体积小约 25-35%，推荐用于图文总结。
+    """
     # 验证论文存在
     paper = db.query(Paper).filter(Paper.id == paper_id).first()
     if not paper:
@@ -1002,28 +1015,104 @@ async def get_figure_image(
         )
 
     # 检查图片文件是否存在
-    image_path = Path(figure.image_path)
-    if not image_path.exists():
-        logger.error(f"Figure image file not found: {image_path}")
+    # image_path 存储的是相对于 paperreader 服务的路径，如 /static/images/extract_xxx/images/xxx.jpg
+    # 需要通过 MIND_API 获取实际文件
+    from config import settings as app_settings
+
+    # 构建完整的 paperreader 图片 URL
+    paperreader_url = f"http://{app_settings.MIND_API_HOST}:{app_settings.MIND_API_PORT}{figure.image_path}"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(paperreader_url)
+            if response.status_code != 200:
+                logger.error(f"Failed to fetch figure from paperreader: {response.status_code}")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="图片文件不存在"
+                )
+            image_bytes = response.content
+            original_content_type = response.headers.get("content-type", "image/png")
+    except httpx.RequestError as e:
+        logger.error(f"Error fetching figure from paperreader: {e}")
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="图片文件不存在"
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="无法获取图片文件"
         )
 
-    # 检测Content-Type
-    content_type = "image/png"  # 默认PNG
-    suffix = image_path.suffix.lower()
-    if suffix == ".jpg" or suffix == ".jpeg":
-        content_type = "image/jpeg"
-    elif suffix == ".gif":
-        content_type = "image/gif"
-    elif suffix == ".webp":
-        content_type = "image/webp"
+    # 如果不需要压缩，直接返回原图
+    if not compress:
+        return StreamingResponse(
+            iter([image_bytes]),
+            media_type=original_content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+            }
+        )
 
-    return FileResponse(
-        path=str(image_path),
-        media_type=content_type,
-        headers={
-            "Cache-Control": "public, max-age=31536000",
-        }
-    )
+    # 使用 Pillow 进行压缩
+    try:
+        from PIL import Image
+        import io
+
+        # 加载图片
+        img = Image.open(io.BytesIO(image_bytes))
+
+        # 转换为 RGB（如果是 RGBA 或 P 模式）
+        if img.mode in ('RGBA', 'P'):
+            # 创建白色背景
+            background = Image.new('RGB', img.size, (255, 255, 255))
+            if img.mode == 'RGBA':
+                background.paste(img, mask=img.split()[3])  # 使用 alpha 通道作为 mask
+            else:
+                background.paste(img)
+            img = background
+        elif img.mode != 'RGB':
+            img = img.convert('RGB')
+
+        # 调整尺寸（保持宽高比）
+        if max_width > 0 and img.width > max_width:
+            ratio = max_width / img.width
+            new_height = int(img.height * ratio)
+            img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
+            logger.debug(f"Resized image from {img.width}x{img.height} to {max_width}x{new_height}")
+
+        # 压缩并输出
+        output = io.BytesIO()
+        quality = max(1, min(100, quality))  # 确保 quality 在有效范围内
+
+        if format.lower() == "webp":
+            img.save(output, format="WEBP", quality=quality, method=4)
+            content_type = "image/webp"
+        elif format.lower() == "jpeg" or format.lower() == "jpg":
+            img.save(output, format="JPEG", quality=quality, optimize=True)
+            content_type = "image/jpeg"
+        else:
+            img.save(output, format="PNG", optimize=True)
+            content_type = "image/png"
+
+        output.seek(0)
+        compressed_bytes = output.read()
+
+        logger.debug(f"Image compressed: {len(image_bytes)} -> {len(compressed_bytes)} bytes ({100 - len(compressed_bytes) * 100 // len(image_bytes)}% reduction)")
+
+        return StreamingResponse(
+            iter([compressed_bytes]),
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+                "X-Original-Size": str(len(image_bytes)),
+                "X-Compressed-Size": str(len(compressed_bytes)),
+            }
+        )
+
+    except Exception as e:
+        logger.error(f"Image compression failed: {e}, returning original")
+        # 压缩失败时返回原图
+        return StreamingResponse(
+            iter([image_bytes]),
+            media_type=original_content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+            }
+        )

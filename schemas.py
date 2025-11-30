@@ -103,6 +103,8 @@ class MindmapNodeResponse(BaseModel):
 class ParsePDFRequest(BaseModel):
     paper_id: str
     pdf_url: Optional[str] = None
+    force: bool = False  # 强制重新提交，忽略去重缓存
+    force: bool = False  # 强制重新提交，忽略去重缓存
 
 # ============ 对话相关 ============
 class ChatRequest(BaseModel):

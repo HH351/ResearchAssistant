@@ -110,9 +110,11 @@ export default function WorkspaceDetailPage() {
           pollingTasksRef.current.delete(taskId);
           setErrorMessage('');
 
-          // 自动跳转
+          // 自动跳转（如果当前已在论文阅读页面则不跳转）
           setTimeout(() => {
-            navigate(`/papers/${paperId}`);
+            if (!window.location.pathname.startsWith('/papers/')) {
+              navigate(`/papers/${paperId}`);
+            }
           }, 500);
           return;
         } else if (status === 'failed') {
@@ -127,6 +129,10 @@ export default function WorkspaceDetailPage() {
         setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
         setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
         pollingTasksRef.current.delete(taskId);
+        // Clear local mindmap_task_id to allow retry
+        setPapers(prev => prev.map(p =>
+          p.id === paperId ? { ...p, mindmap_task_id: undefined } : p
+        ));
         setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}`);
       }
     };
@@ -135,7 +141,7 @@ export default function WorkspaceDetailPage() {
     setTimeout(poll, 500);
   }, [navigate]);
 
-  const checkMindmapStatus = useCallback((papersList: Paper[]) => {
+  const checkMindmapStatus = useCallback(async (papersList: Paper[]) => {
     const states: Record<string, 'idle' | 'parsing' | 'ready' | 'error'> = {};
     const progressMap: Record<string, number> = {};
 
@@ -143,10 +149,39 @@ export default function WorkspaceDetailPage() {
       const hasMindmap = paper.has_mindmap || (paper.mindmap_node_count ?? 0) > 0;
 
       if (paper.mindmap_task_id) {
-        // 有进行中的任务，设为 parsing 状态并恢复轮询
-        states[paper.id] = 'parsing';
-        progressMap[paper.id] = 10; // 初始进度
-        pollMindmapProgress(paper.id, paper.mindmap_task_id);
+        // 先验证任务是否仍然有效
+        try {
+          const progressResult = await mindmapAPI.getProgress(paper.mindmap_task_id);
+          const { status } = progressResult.data;
+
+          if (status === 'failed') {
+            // 任务已失败/过期，清除 task_id，设为 idle 允许重试
+            console.log(`任务 ${paper.mindmap_task_id} 已过期，清除并允许重试`);
+            setPapers(prev => prev.map(p =>
+              p.id === paper.id ? { ...p, mindmap_task_id: undefined } : p
+            ));
+            states[paper.id] = 'idle';
+            progressMap[paper.id] = 0;
+          } else if (status === 'completed') {
+            // 任务已完成但未保存，尝试完成保存
+            states[paper.id] = 'parsing';
+            progressMap[paper.id] = 90;
+            pollMindmapProgress(paper.id, paper.mindmap_task_id);
+          } else {
+            // 任务仍在进行中，恢复轮询
+            states[paper.id] = 'parsing';
+            progressMap[paper.id] = progressResult.data.progress || 10;
+            pollMindmapProgress(paper.id, paper.mindmap_task_id);
+          }
+        } catch (error) {
+          // 验证失败（如网络错误），清除 task_id 并设为 idle
+          console.error(`验证任务 ${paper.mindmap_task_id} 失败:`, error);
+          setPapers(prev => prev.map(p =>
+            p.id === paper.id ? { ...p, mindmap_task_id: undefined } : p
+          ));
+          states[paper.id] = 'idle';
+          progressMap[paper.id] = 0;
+        }
       } else if (hasMindmap) {
         states[paper.id] = 'ready';
         progressMap[paper.id] = 100;
@@ -293,7 +328,7 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  const generateMindmap = async (paperId: string) => {
+  const generateMindmap = async (paperId: string, force: boolean = false) => {
     try {
       const paper = papers.find(p => p.id === paperId);
       if (!paper || !paper.effective_pdf_url) {
@@ -301,11 +336,15 @@ export default function WorkspaceDetailPage() {
         return;
       }
 
+      // 如果当前状态是 error，强制重试
+      const currentState = paperStates[paperId];
+      const shouldForce = force || currentState === 'error';
+
       setPaperStates(prev => ({ ...prev, [paperId]: 'parsing' }));
       setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
       setErrorMessage('');
 
-      const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url);
+      const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url, shouldForce);
       const taskId = parseResult.data.task_id;
 
       // 使用统一的轮询函数

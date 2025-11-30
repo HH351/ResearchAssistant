@@ -37,6 +37,7 @@ import {
   X,
   MapPin,
   FileText,
+  GripHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -929,6 +930,12 @@ export default function PaperReadingPage() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [expandedAnnotationId, setExpandedAnnotationId] = useState<string | null>(null);
 
+  // Notes panel state
+  const [expandedNoteIds, setExpandedNoteIds] = useState<Set<string>>(new Set());
+  const [notesPanelHeight, setNotesPanelHeight] = useState(200); // Default height in pixels
+  const notesPanelRef = useRef<HTMLDivElement>(null);
+  const isDraggingPanel = useRef(false);
+
   // Extract node content recursively (reusable for both summary and chat)
   const extractNodeContent = useCallback((nodeId: string, visited: Set<string> = new Set()): string => {
     if (visited.has(nodeId)) return '';
@@ -1517,6 +1524,43 @@ export default function PaperReadingPage() {
       handleHighlightClick(nodeId);
     }
   }, [expandedAnnotationId, handleHighlightClick]);
+
+  // Toggle note expansion
+  const toggleNoteExpansion = useCallback((noteId: string) => {
+    setExpandedNoteIds(prev => {
+      const next = new Set(prev);
+      if (next.has(noteId)) {
+        next.delete(noteId);
+      } else {
+        next.add(noteId);
+      }
+      return next;
+    });
+  }, []);
+
+  // Handle notes panel resize
+  const handlePanelResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    isDraggingPanel.current = true;
+    const startY = e.clientY;
+    const startHeight = notesPanelHeight;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isDraggingPanel.current) return;
+      const delta = startY - e.clientY;
+      const newHeight = Math.max(100, Math.min(window.innerHeight * 0.6, startHeight + delta));
+      setNotesPanelHeight(newHeight);
+    };
+
+    const handleMouseUp = () => {
+      isDraggingPanel.current = false;
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+  }, [notesPanelHeight]);
 
   // Delete session
   const deleteSession = async (sessionId: string) => {
@@ -2462,7 +2506,7 @@ export default function PaperReadingPage() {
                 >
                   <div
                     className="space-y-4 transition-all duration-200"
-                    style={{ marginLeft: hasCoordinates ? 56 : 0 }}
+                    style={{ marginLeft: 0 }}
                   >
                     {numPages && Array.from({ length: numPages }, (_, index) => index + 1).map((pageNum) => {
                       // Only render pages within visible range for performance
@@ -2501,11 +2545,14 @@ export default function PaperReadingPage() {
 
                                 return (
                                   <>
-                                    {/* Left margin */}
+                                    {/* Left margin - positioned inside page for visibility */}
                                     {leftAnnotations.length > 0 && (
                                       <div
-                                        className="absolute left-0 top-0 bottom-0 pointer-events-auto"
-                                        style={{ width: 32, marginLeft: -40 }}
+                                        className="absolute top-0 bottom-0 pointer-events-auto z-30"
+                                        style={{
+                                          width: 32,
+                                          left: 4,
+                                        }}
                                       >
                                         {leftAnnotations.map((annotation) => (
                                           <PdfAnnotation
@@ -2519,11 +2566,14 @@ export default function PaperReadingPage() {
                                       </div>
                                     )}
 
-                                    {/* Right margin */}
+                                    {/* Right margin - positioned inside page for visibility */}
                                     {rightAnnotations.length > 0 && (
                                       <div
-                                        className="absolute right-0 top-0 bottom-0 pointer-events-auto"
-                                        style={{ width: 32, marginRight: -40 }}
+                                        className="absolute top-0 bottom-0 pointer-events-auto z-30"
+                                        style={{
+                                          width: 32,
+                                          right: 4,
+                                        }}
                                       >
                                         {rightAnnotations.map((annotation) => (
                                           <PdfAnnotation
@@ -2620,28 +2670,38 @@ export default function PaperReadingPage() {
 
               return (
                 <div
+                  ref={notesPanelRef}
                   className="sticky bottom-0 z-40 pointer-events-auto -mx-4"
                   style={{ width: 'calc(100% + 2rem)' }}
                 >
                   <div
-                    className="shadow-2xl backdrop-blur-md overflow-hidden"
+                    className="shadow-2xl backdrop-blur-md overflow-hidden flex flex-col"
                     style={{
                       background: palette.background,
                       borderTop: `1px solid ${palette.border}`,
-                      maxHeight: '33vh',
+                      height: notesPanelHeight,
                     }}
                   >
+                    {/* Resize handle */}
+                    <div
+                      className="h-2 cursor-ns-resize flex items-center justify-center hover:bg-white/10 transition-colors group"
+                      onMouseDown={handlePanelResizeStart}
+                      style={{ borderBottom: `1px solid ${palette.border}` }}
+                    >
+                      <GripHorizontal className="w-4 h-4 opacity-30 group-hover:opacity-60" style={{ color: palette.text }} />
+                    </div>
+
                     {/* Header */}
                     <div
-                      className="px-4 py-3 flex items-center justify-between"
+                      className="px-4 py-2 flex items-center justify-between flex-shrink-0"
                       style={{ borderBottom: `1px solid ${palette.border}` }}
                     >
                       <div className="flex items-center gap-3 flex-1 min-w-0">
                         <div
-                          className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
+                          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
                           style={{ background: palette.iconBg }}
                         >
-                          <FileText className="w-4 h-4 text-white" />
+                          <FileText className="w-3.5 h-3.5 text-white" />
                         </div>
                         <div className="min-w-0 flex-1">
                           <h3
@@ -2660,7 +2720,7 @@ export default function PaperReadingPage() {
                       </div>
                       <button
                         onClick={() => setExpandedAnnotationId(null)}
-                        className="p-2 rounded-lg hover:bg-white/10 transition-colors flex-shrink-0"
+                        className="p-1.5 rounded-lg hover:bg-white/10 transition-colors flex-shrink-0"
                         style={{ color: palette.text }}
                       >
                         <X className="w-4 h-4" />
@@ -2669,8 +2729,7 @@ export default function PaperReadingPage() {
 
                     {/* Content - User notes for this node */}
                     <div
-                      className="px-4 py-3 overflow-y-auto"
-                      style={{ maxHeight: 'calc(33vh - 60px)' }}
+                      className="px-4 py-2 overflow-y-auto flex-1"
                     >
                       {(() => {
                         // Find user notes for this node
@@ -2689,71 +2748,102 @@ export default function PaperReadingPage() {
 
                         if (notes.length > 0) {
                           return (
-                            <div className="space-y-3">
-                              {notes.map((note, idx) => (
-                                <div
-                                  key={note.id}
-                                  className="rounded-lg p-3"
-                                  style={{ background: 'rgba(255,255,255,0.05)' }}
-                                >
-                                  <div className="flex items-center gap-2 mb-2">
-                                    <div
-                                      className="w-5 h-5 rounded flex items-center justify-center"
-                                      style={{ background: palette.iconBg }}
-                                    >
-                                      <Pencil className="w-3 h-3 text-white" />
-                                    </div>
-                                    <span
-                                      className="text-xs font-medium"
-                                      style={{ color: palette.accent }}
-                                    >
-                                      {note.note_type === 'session_summary' ? '会话总结' : note.note_type === 'summary' ? '总结' : note.note_type === 'qa' ? '问答' : '笔记'} {idx + 1}
-                                    </span>
-                                    <span
-                                      className="text-xs opacity-40 ml-auto"
-                                      style={{ color: palette.text }}
-                                    >
-                                      {new Date(note.updated_at).toLocaleDateString()}
-                                    </span>
-                                    <button
-                                      onClick={async (e) => {
-                                        e.stopPropagation();
-                                        try {
-                                          await noteAPI.delete(note.id);
-                                          setNodeNotes(prev => prev.filter(n => n.id !== note.id));
-                                          toast.success('笔记已删除');
-                                        } catch (err) {
-                                          console.error('Failed to delete note:', err);
-                                          toast.error('删除失败');
-                                        }
-                                      }}
-                                      className="p-1 rounded hover:bg-white/10 transition-colors opacity-40 hover:opacity-100"
-                                      style={{ color: palette.text }}
-                                      title="删除笔记"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
+                            <div className="space-y-2">
+                              {notes.map((note, idx) => {
+                                const isExpanded = expandedNoteIds.has(note.id);
+                                const noteLabel = note.note_type === 'session_summary' ? '会话总结' : note.note_type === 'summary' ? '总结' : note.note_type === 'qa' ? '问答' : '笔记';
+
+                                return (
                                   <div
-                                    className="text-sm leading-relaxed prose prose-sm prose-invert max-w-none"
-                                    style={{ color: palette.summary }}
+                                    key={note.id}
+                                    className="rounded-lg overflow-hidden"
+                                    style={{ background: 'rgba(255,255,255,0.05)' }}
                                   >
-                                    <MarkdownRenderer content={note.note_text} />
+                                    {/* Note header - clickable to expand/collapse */}
+                                    <div
+                                      className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-white/5 transition-colors"
+                                      onClick={() => toggleNoteExpansion(note.id)}
+                                    >
+                                      <button
+                                        className="p-0.5 rounded transition-transform"
+                                        style={{ color: palette.accent }}
+                                      >
+                                        {isExpanded ? (
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <ChevronRight className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <div
+                                        className="w-5 h-5 rounded flex items-center justify-center"
+                                        style={{ background: palette.iconBg }}
+                                      >
+                                        <Pencil className="w-3 h-3 text-white" />
+                                      </div>
+                                      <span
+                                        className="text-xs font-medium"
+                                        style={{ color: palette.accent }}
+                                      >
+                                        {noteLabel} {idx + 1}
+                                      </span>
+                                      {!isExpanded && (
+                                        <span
+                                          className="text-xs opacity-50 truncate flex-1 max-w-[200px]"
+                                          style={{ color: palette.text }}
+                                        >
+                                          {note.note_text.slice(0, 50)}...
+                                        </span>
+                                      )}
+                                      <span
+                                        className="text-xs opacity-40 ml-auto"
+                                        style={{ color: palette.text }}
+                                      >
+                                        {new Date(note.updated_at).toLocaleDateString()}
+                                      </span>
+                                      <button
+                                        onClick={async (e) => {
+                                          e.stopPropagation();
+                                          try {
+                                            await noteAPI.delete(note.id);
+                                            setNodeNotes(prev => prev.filter(n => n.id !== note.id));
+                                            toast.success('笔记已删除');
+                                          } catch (err) {
+                                            console.error('Failed to delete note:', err);
+                                            toast.error('删除失败');
+                                          }
+                                        }}
+                                        className="p-1 rounded hover:bg-white/10 transition-colors opacity-40 hover:opacity-100"
+                                        style={{ color: palette.text }}
+                                        title="删除笔记"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+
+                                    {/* Note content - collapsible */}
+                                    {isExpanded && (
+                                      <div
+                                        className="px-3 pb-3 pt-1 text-sm leading-relaxed prose prose-sm prose-invert max-w-none"
+                                        style={{ color: palette.summary }}
+                                      >
+                                        <MarkdownRenderer content={note.note_text} />
+                                      </div>
+                                    )}
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           );
                         }
 
                         // No user notes - show placeholder
                         return (
-                          <div className="flex flex-col items-center justify-center py-6 text-center">
+                          <div className="flex flex-col items-center justify-center py-4 text-center">
                             <div
-                              className="w-12 h-12 rounded-xl flex items-center justify-center mb-3"
+                              className="w-10 h-10 rounded-xl flex items-center justify-center mb-2"
                               style={{ background: 'rgba(255,255,255,0.05)' }}
                             >
-                              <Pencil className="w-5 h-5 opacity-40" style={{ color: palette.accent }} />
+                              <Pencil className="w-4 h-4 opacity-40" style={{ color: palette.accent }} />
                             </div>
                             <p
                               className="text-sm opacity-60"

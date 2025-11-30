@@ -1,10 +1,12 @@
 """FastAPI application factory and configuration."""
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -62,6 +64,21 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    # Configure CORS for static image access from frontend
+    # CORS_ORIGINS can be set via environment variable, defaults to common dev ports
+    cors_origins_str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,http://localhost:8006")
+    cors_origins = [origin.strip() for origin in cors_origins_str.split(",")]
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["Content-Length", "Content-Type"],
+    )
+    logger.info(f"CORS configured for origins: {cors_origins}")
 
     # Include routers
     app.include_router(mindmap.router, prefix="/api/v1", tags=["mindmap"])
