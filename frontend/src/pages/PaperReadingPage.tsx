@@ -38,7 +38,10 @@ import {
   MapPin,
   FileText,
   GripHorizontal,
+  HelpCircle,
 } from 'lucide-react';
+import { useTourContext } from '../components/tour';
+import { paperReadingTourConfig } from '../components/tour/tourSteps';
 import { toast } from 'sonner';
 
 import { paperAPI, mindmapAPI, sessionAPI, chatAPI, ideaAPI, noteAPI, API_BASE_URL } from '../lib/api';
@@ -446,6 +449,7 @@ export default function PaperReadingPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { getCost } = usePaymentConfig();
+  const { startTour, hasCompletedTour } = useTourContext();
 
   // Paper state
   const [paper, setPaper] = useState<any>(null);
@@ -1009,6 +1013,21 @@ export default function PaperReadingPage() {
     setHasCoordinates(boxes.length > 0);
   }, [mindmapData]);
 
+  // Auto-start tour for first-time users
+  useEffect(() => {
+    if (!loading && paper && mindmapData.length > 0 && !hasCompletedTour('paper-reading')) {
+      // Delay to ensure DOM is ready
+      const timer = setTimeout(() => {
+        startTour(paperReadingTourConfig);
+      }, 800);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, paper, mindmapData.length, hasCompletedTour, startTour]);
+
+  // Manual tour trigger
+  const handleStartTour = useCallback(() => {
+    startTour(paperReadingTourConfig);
+  }, [startTour]);
 
   // Update React Flow nodes and edges when mindmap data or collapse state changes
   useEffect(() => {
@@ -2403,13 +2422,21 @@ export default function PaperReadingPage() {
               <span className="text-xs text-purple-400 font-medium">LLM增强</span>
             </div>
           )}
+          {/* Help Button */}
+          <button
+            onClick={handleStartTour}
+            className="p-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
+            title="查看引导"
+          >
+            <HelpCircle className="w-5 h-5" />
+          </button>
         </div>
       </div>
 
       {/* Main content area: Left PDF (50%) + Right Panel (50%) */}
       <div className="flex-1 flex overflow-hidden">
         {/* Left: PDF viewer */}
-        <div className="w-1/2 border-r border-dark-border-subtle flex flex-col bg-dark-base">
+        <div className="w-1/2 border-r border-dark-border-subtle flex flex-col bg-dark-base" data-tour="pdf-viewer">
           {/* PDF controls */}
           <div className="bg-dark-surface border-b border-dark-border-subtle px-4 py-2 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
@@ -2894,6 +2921,7 @@ export default function PaperReadingPage() {
             className={`border-b border-dark-border-subtle relative transition-all duration-300 min-h-0 ${
               mindmapCollapsed ? 'h-12 flex-none' : 'flex-1'
             }`}
+            data-tour="mindmap-area"
           >
             {/* Mindmap title bar */}
             <div className="absolute top-0 left-0 right-0 bg-dark-surface border-b border-dark-border-subtle px-4 py-2 flex items-center justify-between z-10">
@@ -3119,6 +3147,7 @@ export default function PaperReadingPage() {
                     <div className="flex items-center gap-1 mb-2">
                       <button
                         onClick={() => setChatMode('qa')}
+                        data-tour="chat-toggle"
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
                           chatMode === 'qa'
                             ? 'bg-accent-blue text-white'
@@ -3130,6 +3159,7 @@ export default function PaperReadingPage() {
                       </button>
                       <button
                         onClick={() => setChatMode('idea')}
+                        data-tour="idea-toggle"
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 ${
                           chatMode === 'idea'
                             ? 'bg-accent-purple text-white'
@@ -3554,13 +3584,15 @@ export default function PaperReadingPage() {
 
               {/* Summary Buttons */}
               {chatMode === 'qa' && !chatCollapsed && (
-                <SummaryButtons
-                  onSummarize={handleSummarize}
-                  disabled={chatLoading || summaryLoading}
-                  loading={summaryLoading}
-                  activeStyle={summaryActiveStyle}
-                  photonCost={getCost('summary')}
-                />
+                <div data-tour="summary-buttons">
+                  <SummaryButtons
+                    onSummarize={handleSummarize}
+                    disabled={chatLoading || summaryLoading}
+                    loading={summaryLoading}
+                    activeStyle={summaryActiveStyle}
+                    photonCost={getCost('summary')}
+                  />
+                </div>
               )}
 
               {/* Input box */}

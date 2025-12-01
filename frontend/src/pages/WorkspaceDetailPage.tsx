@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search, HelpCircle } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
@@ -10,12 +10,15 @@ import StructuredSearchForm from '../components/StructuredSearchForm';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
 import PaperActionMenu from '../components/PaperActionMenu';
+import { useTourContext } from '../components/tour';
+import { workspaceDetailTourConfig } from '../components/tour/tourSteps';
 
 export default function WorkspaceDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { getCost } = usePaymentConfig();
+  const { startTour, hasCompletedTour } = useTourContext();
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -46,6 +49,22 @@ export default function WorkspaceDetailPage() {
       loadPapers();
     }
   }, [id, user]);
+
+  // Auto-start tour for first-time users
+  useEffect(() => {
+    if (!loading && workspace && !hasCompletedTour('workspace-detail')) {
+      // Delay to ensure DOM is ready
+      const timer = setTimeout(() => {
+        startTour(workspaceDetailTourConfig);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, workspace, hasCompletedTour, startTour]);
+
+  // Manual tour trigger
+  const handleStartTour = () => {
+    startTour(workspaceDetailTourConfig);
+  };
 
   const loadWorkspace = async () => {
     try {
@@ -535,14 +554,27 @@ export default function WorkspaceDetailPage() {
             </div>
           </div>
 
-          {/* Upload Button in Nav */}
-          <button
-            onClick={() => setIsUploadModalOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle rounded-lg transition-all duration-200 group"
-          >
-            <Upload className="w-4 h-4 text-zinc-500 group-hover:text-accent-blue transition-colors" />
-            <span className="text-sm text-zinc-400 group-hover:text-zinc-300 hidden sm:inline">上传</span>
-          </button>
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2">
+            {/* Help Button */}
+            <button
+              onClick={handleStartTour}
+              className="p-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
+              title="查看引导"
+            >
+              <HelpCircle className="w-5 h-5" />
+            </button>
+
+            {/* Upload Button */}
+            <button
+              onClick={() => setIsUploadModalOpen(true)}
+              data-tour="upload-btn"
+              className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle rounded-lg transition-all duration-200 group"
+            >
+              <Upload className="w-4 h-4 text-zinc-500 group-hover:text-accent-blue transition-colors" />
+              <span className="text-sm text-zinc-400 group-hover:text-zinc-300 hidden sm:inline">上传</span>
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -566,7 +598,7 @@ export default function WorkspaceDetailPage() {
       <div className="flex flex-col lg:flex-row h-[calc(100vh-56px)]">
 
         {/* Left Panel - Saved Papers (50% on desktop) */}
-        <div className="lg:w-1/2 xl:w-[55%] bg-dark-surface border-r border-dark-border-subtle flex flex-col">
+        <div className="lg:w-1/2 xl:w-[55%] bg-dark-surface border-r border-dark-border-subtle flex flex-col" data-tour="papers-list">
 
           {/* Mobile Toggle Header */}
           <button
