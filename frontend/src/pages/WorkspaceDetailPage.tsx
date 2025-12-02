@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { ArrowLeft, Loader2, Eye, AlertCircle, Upload, FileText, Link2, FileX, ChevronDown, ChevronUp, Search, HelpCircle } from 'lucide-react';
 import { workspaceAPI, paperAPI, mindmapAPI, searchAPI, Workspace, Paper, TaskStatus } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import FileUploadModal from '../components/FileUploadModal';
@@ -9,12 +9,16 @@ import EnhancedSearchResultCard from '../components/EnhancedSearchResultCard';
 import StructuredSearchForm from '../components/StructuredSearchForm';
 import { PhotonBadge } from '../components/PhotonBadge';
 import { usePaymentConfig } from '../hooks/usePaymentConfig';
+import PaperActionMenu from '../components/PaperActionMenu';
+import { useTourContext } from '../components/tour';
+import { workspaceDetailTourConfig } from '../components/tour/tourSteps';
 
 export default function WorkspaceDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { getCost } = usePaymentConfig();
+  const { startTour, hasCompletedTour } = useTourContext();
 
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -45,6 +49,22 @@ export default function WorkspaceDetailPage() {
       loadPapers();
     }
   }, [id, user]);
+
+  // Auto-start tour for first-time users
+  useEffect(() => {
+    if (!loading && workspace && !hasCompletedTour('workspace-detail')) {
+      // Delay to ensure DOM is ready
+      const timer = setTimeout(() => {
+        startTour(workspaceDetailTourConfig);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [loading, workspace, hasCompletedTour, startTour]);
+
+  // Manual tour trigger
+  const handleStartTour = () => {
+    startTour(workspaceDetailTourConfig);
+  };
 
   const loadWorkspace = async () => {
     try {
@@ -109,9 +129,11 @@ export default function WorkspaceDetailPage() {
           pollingTasksRef.current.delete(taskId);
           setErrorMessage('');
 
-          // 自动跳转
+          // 自动跳转（如果当前已在论文阅读页面则不跳转）
           setTimeout(() => {
-            navigate(`/papers/${paperId}`);
+            if (!window.location.pathname.startsWith('/papers/')) {
+              navigate(`/papers/${paperId}`);
+            }
           }, 500);
           return;
         } else if (status === 'failed') {
@@ -126,6 +148,10 @@ export default function WorkspaceDetailPage() {
         setPaperStates(prev => ({ ...prev, [paperId]: 'error' }));
         setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
         pollingTasksRef.current.delete(taskId);
+        // Clear local mindmap_task_id to allow retry
+        setPapers(prev => prev.map(p =>
+          p.id === paperId ? { ...p, mindmap_task_id: undefined } : p
+        ));
         setErrorMessage(`思维导图生成失败：${error.message || '未知错误'}`);
       }
     };
@@ -134,7 +160,7 @@ export default function WorkspaceDetailPage() {
     setTimeout(poll, 500);
   }, [navigate]);
 
-  const checkMindmapStatus = useCallback((papersList: Paper[]) => {
+  const checkMindmapStatus = useCallback(async (papersList: Paper[]) => {
     const states: Record<string, 'idle' | 'parsing' | 'ready' | 'error'> = {};
     const progressMap: Record<string, number> = {};
 
@@ -142,10 +168,39 @@ export default function WorkspaceDetailPage() {
       const hasMindmap = paper.has_mindmap || (paper.mindmap_node_count ?? 0) > 0;
 
       if (paper.mindmap_task_id) {
-        // 有进行中的任务，设为 parsing 状态并恢复轮询
-        states[paper.id] = 'parsing';
-        progressMap[paper.id] = 10; // 初始进度
-        pollMindmapProgress(paper.id, paper.mindmap_task_id);
+        // 先验证任务是否仍然有效
+        try {
+          const progressResult = await mindmapAPI.getProgress(paper.mindmap_task_id);
+          const { status } = progressResult.data;
+
+          if (status === 'failed') {
+            // 任务已失败/过期，清除 task_id，设为 idle 允许重试
+            console.log(`任务 ${paper.mindmap_task_id} 已过期，清除并允许重试`);
+            setPapers(prev => prev.map(p =>
+              p.id === paper.id ? { ...p, mindmap_task_id: undefined } : p
+            ));
+            states[paper.id] = 'idle';
+            progressMap[paper.id] = 0;
+          } else if (status === 'completed') {
+            // 任务已完成但未保存，尝试完成保存
+            states[paper.id] = 'parsing';
+            progressMap[paper.id] = 90;
+            pollMindmapProgress(paper.id, paper.mindmap_task_id);
+          } else {
+            // 任务仍在进行中，恢复轮询
+            states[paper.id] = 'parsing';
+            progressMap[paper.id] = progressResult.data.progress || 10;
+            pollMindmapProgress(paper.id, paper.mindmap_task_id);
+          }
+        } catch (error) {
+          // 验证失败（如网络错误），清除 task_id 并设为 idle
+          console.error(`验证任务 ${paper.mindmap_task_id} 失败:`, error);
+          setPapers(prev => prev.map(p =>
+            p.id === paper.id ? { ...p, mindmap_task_id: undefined } : p
+          ));
+          states[paper.id] = 'idle';
+          progressMap[paper.id] = 0;
+        }
       } else if (hasMindmap) {
         states[paper.id] = 'ready';
         progressMap[paper.id] = 100;
@@ -169,9 +224,9 @@ export default function WorkspaceDetailPage() {
 
     try {
       const createResponse = await searchAPI.createTask(queryToSearch, 10, id);
-      const taskId = createResponse.task_id;
+      let currentTaskId = createResponse.task_id;
 
-      console.log(`搜索任务已创建: ${taskId}`);
+      console.log(`搜索任务已创建: ${currentTaskId}`);
 
       const pollInterval = 1000;
       const maxPolls = 120;
@@ -181,12 +236,22 @@ export default function WorkspaceDetailPage() {
         try {
           pollCount++;
 
-          const status = await searchAPI.getTaskStatus(taskId);
+          const status = await searchAPI.getTaskStatus(currentTaskId);
 
           console.log(`任务进度: ${status.status} - ${status.progress?.overall_percent || 0}%`);
 
           setTaskStatus(status);
 
+          // Handle queue task completion - switch to polling actual search task
+          if (status.status === 'completed' && status.search_task_id && !status.results) {
+            console.log(`队列任务完成，切换到搜索代理任务: ${status.search_task_id}`);
+            currentTaskId = status.search_task_id;
+            pollCount = 0;  // Reset poll count for the new task
+            setTimeout(pollProgress, pollInterval);
+            return;
+          }
+
+          // Handle search agent task completion with results
           if (status.status === 'completed') {
             if (status.results?.results) {
               const papers = status.results.results;
@@ -204,7 +269,7 @@ export default function WorkspaceDetailPage() {
           }
 
           if (status.status === 'failed') {
-            const errorMsg = status.error || '搜索失败，请重试';
+            const errorMsg = status.error || status.message || '搜索失败，请重试';
             console.error('搜索任务失败:', errorMsg);
             setErrorMessage(errorMsg);
             setSearchResults([]);
@@ -222,6 +287,7 @@ export default function WorkspaceDetailPage() {
             return;
           }
 
+          // Continue polling for queued, running, or in-progress states
           setTimeout(pollProgress, pollInterval);
         } catch (error: any) {
           console.error('轮询任务状态失败:', error);
@@ -292,7 +358,7 @@ export default function WorkspaceDetailPage() {
     }
   };
 
-  const generateMindmap = async (paperId: string) => {
+  const generateMindmap = async (paperId: string, force: boolean = false) => {
     try {
       const paper = papers.find(p => p.id === paperId);
       if (!paper || !paper.effective_pdf_url) {
@@ -300,11 +366,15 @@ export default function WorkspaceDetailPage() {
         return;
       }
 
+      // 如果当前状态是 error，强制重试
+      const currentState = paperStates[paperId];
+      const shouldForce = force || currentState === 'error';
+
       setPaperStates(prev => ({ ...prev, [paperId]: 'parsing' }));
       setPaperProgress(prev => ({ ...prev, [paperId]: 0 }));
       setErrorMessage('');
 
-      const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url);
+      const parseResult = await mindmapAPI.parse(paperId, paper.effective_pdf_url, shouldForce);
       const taskId = parseResult.data.task_id;
 
       // 使用统一的轮询函数
@@ -319,6 +389,43 @@ export default function WorkspaceDetailPage() {
 
   const viewPaper = (paperId: string) => {
     navigate(`/papers/${paperId}`);
+  };
+
+  // 重命名论文
+  const handleRenamePaper = async (paperId: string, newTitle: string) => {
+    try {
+      const updatedPaper = await paperAPI.update(paperId, { title: newTitle });
+      setPapers(prevPapers =>
+        prevPapers.map(p => p.id === paperId ? updatedPaper : p)
+      );
+    } catch (error: any) {
+      console.error('重命名失败:', error);
+      setErrorMessage(error.message || '重命名失败，请稍后重试');
+      throw error;
+    }
+  };
+
+  // 删除论文
+  const handleDeletePaper = async (paperId: string) => {
+    try {
+      await paperAPI.delete(paperId);
+      setPapers(prevPapers => prevPapers.filter(p => p.id !== paperId));
+      // 清理相关状态
+      setPaperStates(prev => {
+        const newStates = { ...prev };
+        delete newStates[paperId];
+        return newStates;
+      });
+      setPaperProgress(prev => {
+        const newProgress = { ...prev };
+        delete newProgress[paperId];
+        return newProgress;
+      });
+    } catch (error: any) {
+      console.error('删除失败:', error);
+      setErrorMessage(error.message || '删除失败，请稍后重试');
+      throw error;
+    }
   };
 
   if (!workspace) {
@@ -385,7 +492,7 @@ export default function WorkspaceDetailPage() {
     const state = paperStates[paperId];
     const paper = papers.find(p => p.id === paperId);
 
-    if (paper && !paper.has_pdf) {
+    if (paper && paper.has_pdf === false) {
       return;
     }
 
@@ -447,14 +554,27 @@ export default function WorkspaceDetailPage() {
             </div>
           </div>
 
-          {/* Upload Button in Nav */}
-          <button
-            onClick={() => setIsUploadModalOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle rounded-lg transition-all duration-200 group"
-          >
-            <Upload className="w-4 h-4 text-zinc-500 group-hover:text-accent-blue transition-colors" />
-            <span className="text-sm text-zinc-400 group-hover:text-zinc-300 hidden sm:inline">上传</span>
-          </button>
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2">
+            {/* Help Button */}
+            <button
+              onClick={handleStartTour}
+              className="p-2 text-zinc-500 hover:text-zinc-300 hover:bg-dark-hover rounded-lg transition-all duration-200"
+              title="查看引导"
+            >
+              <HelpCircle className="w-5 h-5" />
+            </button>
+
+            {/* Upload Button */}
+            <button
+              onClick={() => setIsUploadModalOpen(true)}
+              data-tour="upload-btn"
+              className="flex items-center gap-2 px-3 py-1.5 bg-dark-elevated hover:bg-dark-hover border border-dark-border-subtle rounded-lg transition-all duration-200 group"
+            >
+              <Upload className="w-4 h-4 text-zinc-500 group-hover:text-accent-blue transition-colors" />
+              <span className="text-sm text-zinc-400 group-hover:text-zinc-300 hidden sm:inline">上传</span>
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -478,7 +598,7 @@ export default function WorkspaceDetailPage() {
       <div className="flex flex-col lg:flex-row h-[calc(100vh-56px)]">
 
         {/* Left Panel - Saved Papers (50% on desktop) */}
-        <div className="lg:w-1/2 xl:w-[55%] bg-dark-surface border-r border-dark-border-subtle flex flex-col">
+        <div className="lg:w-1/2 xl:w-[55%] bg-dark-surface border-r border-dark-border-subtle flex flex-col" data-tour="papers-list">
 
           {/* Mobile Toggle Header */}
           <button
@@ -538,10 +658,18 @@ export default function WorkspaceDetailPage() {
                       }`}
                       onClick={() => handlePaperClick(paper.id)}
                     >
-                      {/* Title */}
-                      <h3 className="text-sm font-medium text-zinc-200 leading-relaxed line-clamp-2 mb-2 group-hover:text-zinc-100 transition-colors">
-                        {paper.title}
-                      </h3>
+                      {/* Title with Action Menu */}
+                      <div className="flex items-start justify-between gap-2 mb-2">
+                        <h3 className="text-sm font-medium text-zinc-200 leading-relaxed line-clamp-2 group-hover:text-zinc-100 transition-colors flex-1">
+                          {paper.title}
+                        </h3>
+                        <PaperActionMenu
+                          paperId={paper.id}
+                          paperTitle={paper.title}
+                          onRename={handleRenamePaper}
+                          onDelete={handleDeletePaper}
+                        />
+                      </div>
 
                       {/* Authors & Year */}
                       {(paper.authors || paper.publication_year) && (

@@ -13,7 +13,7 @@ export default defineConfig({
       enabled: !isProd,
       attributePrefix: 'data-matrix',
       includeProps: true,
-    })
+    }),
   ],
   resolve: {
     alias: {
@@ -21,4 +21,3 @@ export default defineConfig({
     },
   },
 })
-

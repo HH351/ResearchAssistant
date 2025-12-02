@@ -47,7 +47,7 @@ export default function StructuredSearchForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {/* 第一行: 关键词 + 搜索按钮 */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3" data-tour="search-input">
         <div className="flex-1 relative">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-zinc-600" />
           <input
@@ -62,6 +62,7 @@ export default function StructuredSearchForm({
         <button
           type="button"
           onClick={() => setShowAdvanced(!showAdvanced)}
+          data-tour="advanced-search-btn"
           className="flex items-center gap-2 px-4 py-3 bg-dark-elevated border border-dark-border-subtle rounded-xl hover:bg-dark-hover hover:border-dark-border-default transition-all duration-200 text-sm text-zinc-400 hover:text-zinc-300"
         >
           <span>高级</span>

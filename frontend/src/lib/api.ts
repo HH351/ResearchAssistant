@@ -243,6 +243,16 @@ export interface MindmapArrow {
   created_at: string;
 }
 
+export interface NodeNote {
+  id: string;
+  paper_id: string;
+  node_id: string;
+  note_text: string;
+  note_type: 'note' | 'summary' | 'qa' | 'session_summary';
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Session {
   id: string;
   user_id: string;
@@ -295,6 +305,7 @@ export interface IdeaTaskStatus {
 const normalizePaper = (paper: Paper): Paper => ({
   ...paper,
   effective_pdf_url: resolveApiAssetUrl(paper.effective_pdf_url),
+  has_pdf: paper.has_pdf ?? Boolean(paper.pdf_url || paper.pdf_storage_url),
   has_mindmap: paper.has_mindmap,
   mindmap_node_count: paper.mindmap_node_count,
 });
@@ -359,7 +370,7 @@ export interface SearchResult {
 
 export interface TaskStatus {
   task_id: string;
-  status: 'created' | 'parsing' | 'searching' | 'ranking' | 'completed' | 'failed';
+  status: 'created' | 'parsing' | 'searching' | 'ranking' | 'completed' | 'failed' | 'queued' | 'running';
   progress?: {
     overall_percent: number;
     stage: string;
@@ -373,6 +384,11 @@ export interface TaskStatus {
   };
   results?: any;
   error?: string;
+  // Queue-related fields (when ENABLE_TASK_QUEUE=true)
+  search_task_id?: string;  // The actual search agent task ID after queue processing
+  queue_position?: number;
+  estimated_wait_seconds?: number;
+  message?: string;
 }
 
 export interface CreateTaskResponse {
@@ -425,6 +441,12 @@ export const paperAPI = {
   delete: (id: string): Promise<void> =>
     api.delete(`/papers/${id}`),
 
+  // 更新论文信息
+  update: async (id: string, data: Partial<Pick<Paper, 'title' | 'abstract' | 'authors' | 'venue' | 'publication_year'>>): Promise<Paper> => {
+    const paper = await api.put<Paper>(`/papers/${id}`, data);
+    return normalizePaper(paper);
+  },
+
   // 上传论文PDF文件
   upload: async (workspaceId: string, files: File[]): Promise<{
     uploaded_count: number;
@@ -453,14 +475,14 @@ export const paperAPI = {
 // 思维导图API
 export const mindmapAPI = {
   // 解析PDF生成思维导图（异步模式，立即返回task_id）
-  parse: (paperId: string, pdfUrl: string): Promise<{
+  parse: (paperId: string, pdfUrl: string, force: boolean = false): Promise<{
     data: {
       task_id: string;
       status: string;
       message: string;
     }
   }> =>
-    api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl }),
+    api.post('/mindmap/parse', { paper_id: paperId, pdf_url: pdfUrl, force }),
 
   // 查询思维导图生成进度
   getProgress: (taskId: string): Promise<{
@@ -494,6 +516,35 @@ export const mindmapAPI = {
   // 获取思维导图箭头
   getArrows: (paperId: string): Promise<any[]> =>
     api.get(`/mindmap/${paperId}/arrows`),
+};
+
+// 节点笔记API
+export const noteAPI = {
+  // 获取论文的所有笔记
+  getPaperNotes: (paperId: string): Promise<NodeNote[]> =>
+    api.get(`/mindmap/${paperId}/notes`),
+
+  // 获取特定节点的笔记
+  getNodeNotes: (paperId: string, nodeId: string): Promise<NodeNote[]> =>
+    api.get(`/mindmap/${paperId}/nodes/${nodeId}/notes`),
+
+  // 创建节点笔记
+  create: (paperId: string, nodeId: string, data: {
+    note_text: string;
+    note_type?: 'note' | 'summary' | 'qa';
+  }): Promise<NodeNote> =>
+    api.post(`/mindmap/${paperId}/nodes/${nodeId}/notes`, data),
+
+  // 更新节点笔记
+  update: (noteId: string, data: {
+    note_text: string;
+    note_type?: 'note' | 'summary' | 'qa';
+  }): Promise<NodeNote> =>
+    api.put(`/mindmap/notes/${noteId}`, data),
+
+  // 删除节点笔记
+  delete: (noteId: string): Promise<{ message: string }> =>
+    api.delete(`/mindmap/notes/${noteId}`),
 };
 
 // 对话API
@@ -533,6 +584,22 @@ export const chatAPI = {
   // 获取对话历史
   getHistory: (sessionId: string): Promise<{ data: Conversation[] }> =>
     api.get(`/chat/history?session_id=${sessionId}`),
+
+  // 总结Session对话
+  summarizeSession: (sessionId: string): Promise<{
+    success: boolean;
+    message: string;
+    skipped?: boolean;
+    note?: {
+      id: string;
+      node_id: string;
+      session_id?: string;
+      note_text: string;
+      note_type: string;
+      created_at: string | null;
+      updated_at: string | null;
+    };
+  }> => api.post(`/chat/sessions/${sessionId}/summarize`, {}),
 };
 
 // 会话API

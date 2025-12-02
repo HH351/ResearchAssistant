@@ -93,6 +93,32 @@ class Settings(BaseSettings):
         description="Number of characters per SSE chunk for smooth streaming output (1-10)",
     )
 
+    # PDF Download Configuration (Aria2)
+    pdf_download_use_aria2: bool = Field(
+        default=True,
+        description="Use aria2 for PDF downloads (faster, with resume support). Falls back to requests if unavailable.",
+    )
+    pdf_download_timeout: int = Field(
+        default=120,
+        description="PDF download timeout in seconds",
+    )
+    aria2_connections: int = Field(
+        default=8,
+        description="Number of connections per server for aria2 downloads (1-16)",
+    )
+    aria2_max_tries: int = Field(
+        default=5,
+        description="Maximum retry attempts for aria2 downloads",
+    )
+    aria2_retry_wait: int = Field(
+        default=3,
+        description="Seconds to wait between aria2 retry attempts",
+    )
+    aria2_split: int = Field(
+        default=8,
+        description="Number of parts to split file for parallel download",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

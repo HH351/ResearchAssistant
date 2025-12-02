@@ -35,3 +35,10 @@ app.log
 CLAUDE.md
 CLAUDE-*.md
 AGENTS.md
+
+# Data and results
+data/
+**/results/
+
+# Serena MCP
+.serena/

@@ -17,7 +17,7 @@ State progresses through these stages:
 """
 
 from pathlib import Path
-from typing import Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from paperreader.parsers.pdf_structures import Root
@@ -123,7 +123,12 @@ class SummaryState(BaseModel):
 
     language: str = Field(
         default="zh",
-        description="Output language code (default: 'zh' for Chinese)."
+        description="Output language code. Ignored - always outputs Chinese."
+    )
+
+    figures: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Figure metadata for visual summary. Each dict: {figure_number, image_url, caption, page_number}"
     )
 
     # Output fields (populated by agent)

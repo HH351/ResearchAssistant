@@ -20,10 +20,16 @@ logger = logging.getLogger(__name__)
 class TaskManager:
     """Manages PDF processing tasks in memory with automatic cleanup."""
 
+    # PDF处理是I/O密集型任务（等待外部API），可以设置较高并发
+    DEFAULT_MAX_WORKERS = 10
+
     def __init__(self):
         """Initialize task manager with in-memory store."""
         self.tasks: Dict[str, TaskStatusResponse] = {}
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="task_worker")
+        self.executor = ThreadPoolExecutor(
+            max_workers=self.DEFAULT_MAX_WORKERS,
+            thread_name_prefix="task_worker"
+        )
         self._setup_directories()
 
     def _setup_directories(self) -> None:
@@ -108,6 +114,7 @@ class TaskManager:
         source_map: Optional[Dict[str, Any]] = None,
         validation_report: Optional[Dict[str, Any]] = None,
         pdf_metadata: Optional[Dict[str, Any]] = None,
+        figures: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         """Update task with processing results.
 
@@ -119,6 +126,7 @@ class TaskManager:
             source_map: Source ID to content mapping
             validation_report: Complete validation report
             pdf_metadata: PDF metadata information
+            figures: Extracted figure metadata list
         """
         if task_id in self.tasks:
             task = self.tasks[task_id]
@@ -135,6 +143,8 @@ class TaskManager:
                 task.validation_report = validation_report
             if pdf_metadata is not None:
                 task.pdf_metadata = pdf_metadata
+            if figures is not None:
+                task.figures = figures
 
     def submit_task(self, pdf_source: str, is_url: bool = False) -> str:
         """Submit PDF for processing.
@@ -200,6 +210,9 @@ class TaskManager:
                 # Convert pdf_info to dict format for JSON serialization
                 pdf_metadata_dict = self._build_pdf_metadata(state)
 
+                # Extract figure metadata for visual summary
+                figures_list = self._extract_figures(state)
+
                 # Update task with results
                 logger.info(f"Updating task {task_id} with results:")
                 logger.info(f"  - mindmap_summary: {mindmap_summary}")
@@ -209,6 +222,7 @@ class TaskManager:
                     logger.info(f"  - pdf_metadata keys: {list(pdf_metadata_dict.keys())}")
                 else:
                     logger.info("  - pdf_metadata: None")
+                logger.info(f"  - figures count: {len(figures_list) if figures_list else 0}")
 
                 self.update_task_result(
                     task_id=task_id,
@@ -218,6 +232,7 @@ class TaskManager:
                     source_map=state.source_map,
                     validation_report=state.validation_report if hasattr(state, 'validation_report') else None,
                     pdf_metadata=pdf_metadata_dict,
+                    figures=figures_list,
                 )
 
                 # Verify the update by reading back the values
@@ -302,6 +317,110 @@ class TaskManager:
             "pages": pages_summary,
         }
         return metadata
+
+    def _extract_figures(self, state) -> Optional[List[Dict[str, Any]]]:
+        """Extract figure metadata from raw MinerU JSON.
+
+        Iterates through all pages, blocks, lines, and spans to find image spans,
+        extracting their paths for visual summary generation.
+
+        MinerU structure: pdf_info -> para_blocks -> lines -> spans
+        Image spans have type='image' and image_path field.
+
+        Args:
+            state: Pipeline state containing raw PDF data (root_raw), task_id or batch_id
+
+        Returns:
+            List of figure dictionaries with figure_number, image_path (as URL),
+            caption, and page_number, or None if no figures found
+        """
+        # Use raw JSON instead of parsed dataclass (dataclass doesn't preserve image_path)
+        root_raw = getattr(state, "root_raw", None)
+        if not root_raw:
+            logger.warning("No root_raw in state, cannot extract figures")
+            return None
+
+        pdf_info = root_raw.get("pdf_info", [])
+        if not pdf_info:
+            logger.warning("No pdf_info in root_raw")
+            return None
+
+        # Get extraction ID (task_id or batch_id) to construct correct image path
+        extract_id = getattr(state, "task_id", None) or getattr(state, "batch_id", None)
+        if not extract_id:
+            logger.warning("No task_id or batch_id in state, cannot construct image paths")
+            return None
+
+        # Images are stored in: download_dir/extract_{id}/images/{filename}
+        # Static mount serves from download_dir at /static/images
+        # So URL should be: /static/images/extract_{id}/images/{filename}
+        image_base_path = f"extract_{extract_id}/images"
+
+        figures: List[Dict[str, Any]] = []
+        figure_number = 0
+        seen_paths = set()  # Track seen paths to avoid duplicates
+
+        for page in pdf_info:
+            page_idx = page.get("page_idx", 0)
+            page_num = page_idx + 1  # 1-indexed for source_id
+            para_blocks = page.get("para_blocks", [])
+
+            for block in para_blocks:
+                block_type = block.get("type", "")
+                block_index = int(block.get("index", 0))  # Block index for source_id (convert to int)
+                source_id = f"P{page_num}.B{block_index}"
+
+                # Check for image block type
+                if block_type == "image":
+                    # Image info might be at block level or in spans
+                    image_filename = block.get("image_path")
+
+                    # Also check in lines -> spans for image_path
+                    if not image_filename:
+                        for line in block.get("lines", []):
+                            for span in line.get("spans", []):
+                                if span.get("type") == "image" and span.get("image_path"):
+                                    image_filename = span.get("image_path")
+                                    break
+                            if image_filename:
+                                break
+
+                    if image_filename and image_filename not in seen_paths:
+                        seen_paths.add(image_filename)
+                        figure_number += 1
+                        # Construct full URL path
+                        image_url = f"/static/images/{image_base_path}/{image_filename}"
+                        figures.append({
+                            "figure_number": figure_number,
+                            "image_path": image_url,
+                            "caption": block.get("caption"),
+                            "page_number": page_idx,
+                            "source_id": source_id,  # e.g., "P1.B5"
+                        })
+
+                # Also scan all spans for images (some MinerU versions put images in text blocks)
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        if span.get("type") == "image":
+                            span_image_filename = span.get("image_path")
+                            if span_image_filename and span_image_filename not in seen_paths:
+                                seen_paths.add(span_image_filename)
+                                figure_number += 1
+                                image_url = f"/static/images/{image_base_path}/{span_image_filename}"
+                                figures.append({
+                                    "figure_number": figure_number,
+                                    "image_path": image_url,
+                                    "caption": None,
+                                    "page_number": page_idx,
+                                    "source_id": source_id,  # Use parent block's source_id
+                                })
+
+        if not figures:
+            logger.info("No figures found in PDF")
+            return None
+
+        logger.info(f"Extracted {len(figures)} figures from PDF (base: {image_base_path})")
+        return figures
 
 
 # Global task manager instance

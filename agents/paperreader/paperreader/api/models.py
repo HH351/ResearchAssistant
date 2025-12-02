@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, HttpUrl
 
 
@@ -27,6 +27,15 @@ class TaskSubmitResponse(BaseModel):
     task_id: str = Field(..., description="Unique task identifier")
     status: TaskStatus = Field(..., description="Current task status")
     message: str = Field(..., description="Status message")
+
+
+class FigureInfo(BaseModel):
+    """Figure metadata extracted from PDF."""
+
+    figure_number: int = Field(..., description="Sequential figure number (1-based)")
+    image_path: str = Field(..., description="Relative path to image file")
+    caption: Optional[str] = Field(None, description="Figure caption if available")
+    page_number: int = Field(..., description="Page number where figure appears (0-based)")
 
 
 class MindmapSummary(BaseModel):
@@ -65,6 +74,7 @@ class TaskStatusResponse(BaseModel):
     source_map: Optional[Dict[str, Any]] = Field(None, description="Source ID to content mapping")
     validation_report: Optional[Dict[str, Any]] = Field(None, description="Full validation report")
     pdf_metadata: Optional[Dict[str, Any]] = Field(None, description="PDF metadata")
+    figures: Optional[List[Dict[str, Any]]] = Field(None, description="Extracted figure metadata")
 
 
 class ErrorResponse(BaseModel):
@@ -92,7 +102,11 @@ class SummaryRequest(BaseModel):
     )
     language: str = Field(
         "zh",
-        description="Output language (default: Chinese)",
+        description="Output language. Ignored - always outputs Chinese.",
+    )
+    figures: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Figure metadata for visual summary. Each dict: {figure_number, image_url, caption, page_number}",
     )
 
 

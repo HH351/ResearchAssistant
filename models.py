@@ -85,6 +85,8 @@ class Paper(Base):
     conversations = relationship("Conversation", back_populates="paper", cascade="all, delete-orphan")
     mindmap_summaries = relationship("MindmapSummary", back_populates="paper", cascade="all, delete-orphan")
     mindmap_arrows = relationship("MindmapArrow", back_populates="paper", cascade="all, delete-orphan")
+    node_notes = relationship("NodeNote", back_populates="paper", cascade="all, delete-orphan")
+    figures = relationship("PaperFigure", back_populates="paper", cascade="all, delete-orphan")
 
 
 class MindmapNode(Base):
@@ -106,6 +108,9 @@ class MindmapNode(Base):
     # 文件路径列 - 替代原有的 content 和 bounding_box TEXT/JSON 列
     content_path = Column(String(500), nullable=True)  # 相对于 MINDMAP_STORAGE_DIR 的路径
     bounding_box_path = Column(String(500), nullable=True)  # 相对于 MINDMAP_STORAGE_DIR 的路径
+
+    # Source ID 追踪 - 用于关联节点与PDF源块
+    source_ids = Column(JSON)  # e.g., ["P1.B3", "P1.B8"] 表示覆盖 P1 页 B3~B8 块
 
     tags = Column(JSON)
     emoji = Column(String(10))
@@ -187,9 +192,10 @@ class Session(Base):
     node_id = Column(String(36), ForeignKey("mindmap_nodes.id", ondelete="SET NULL"))
     conversation_type = Column(String(50), nullable=False, default="qa", index=True)
     title = Column(String(500), nullable=False, default="新会话")
+    summary_dismissed = Column(Boolean, default=False)  # 用户删除会话总结后标记为True，不再自动生成总结
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), index=True)
-    
+
     # 关系
     paper = relationship("Paper", back_populates="sessions")
     user = relationship("User", back_populates="sessions")
@@ -256,6 +262,43 @@ class SearchHistory(Base):
     # 关系
     user = relationship("User", backref="search_history")
     workspace = relationship("Workspace", backref="search_history")
+
+
+class NodeNote(Base):
+    """用户对思维导图节点的笔记"""
+    __tablename__ = "node_notes"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    node_id = Column(String(50), nullable=False, index=True)  # LLM生成的node_id (如 "1-1", "2-3-1")
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(String(36), ForeignKey("sessions.id", ondelete="SET NULL"), index=True)  # 关联的会话ID
+    note_text = Column(Text, nullable=False)
+    note_type = Column(String(50), default="note")  # note, summary, qa, session_summary
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # 关系
+    paper = relationship("Paper", back_populates="node_notes")
+    user = relationship("User", backref="node_notes")
+    session = relationship("Session", backref="session_notes")
+
+
+class PaperFigure(Base):
+    """Figure metadata extracted from papers via MinerU for visual summaries."""
+    __tablename__ = "paper_figures"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid)
+    paper_id = Column(String(36), ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    figure_number = Column(Integer, nullable=False)
+    image_path = Column(String(500), nullable=False)  # Relative path to image file
+    caption = Column(Text)
+    page_number = Column(Integer)
+    source_id = Column(String(20))  # e.g., "P1.B5" 表示来自 P1 页 B5 块
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # 关系
+    paper = relationship("Paper", back_populates="figures")
 
 
 class IdeaGenerationTask(Base):

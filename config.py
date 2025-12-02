@@ -1,6 +1,6 @@
 #backend/config.py
 from pydantic_settings import BaseSettings
-from typing import List
+from typing import List, Optional
 
 class Settings(BaseSettings):
     # 数据库配置
@@ -66,9 +66,30 @@ class Settings(BaseSettings):
     PHOTON_COST_IDEA_FEEDBACK: int = 1
     PHOTON_COST_SUMMARY: int = 5
 
+    # 任务队列配置
+    ENABLE_TASK_QUEUE: bool = True  # 队列系统总开关
+
+    # Redis 配置 (设置后启用分布式队列，支持多 Worker)
+    # 格式: redis://[[username]:[password]@]host[:port][/database]
+    # 示例: redis://localhost:6379/0
+    REDIS_URL: Optional[str] = None
+
+    # 各任务类型的并发限制
+    QUEUE_LIMIT_MINDMAP: int = 3
+    QUEUE_LIMIT_IDEA: int = 2
+    QUEUE_LIMIT_SEARCH: int = 5
+    QUEUE_LIMIT_SUMMARY: int = 10
+
+    # 各任务类型的队列容量
+    QUEUE_MAX_SIZE_MINDMAP: int = 20
+    QUEUE_MAX_SIZE_IDEA: int = 10
+    QUEUE_MAX_SIZE_SEARCH: int = 50
+    QUEUE_MAX_SIZE_SUMMARY: int = 100
+
     class Config:
         env_file = ".env"
         case_sensitive = True
+        extra = "ignore"  # 忽略未声明的环境变量（如前端 VITE_* 配置）
 
     @property
     def cors_origins_list(self) -> List[str]:

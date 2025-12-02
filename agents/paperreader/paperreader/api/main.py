@@ -1,14 +1,18 @@
 """FastAPI application factory and configuration."""
 
 import logging
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from paperreader.api.routes import mindmap, summary
 from paperreader.api.models import ErrorResponse
-from paperreader.config import validate_config
+from paperreader.config import validate_config, settings
 from paperreader.utils.logging_config import setup_logging
 
 setup_logging()
@@ -61,9 +65,31 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Configure CORS for static image access from frontend
+    # CORS_ORIGINS can be set via environment variable, defaults to common dev ports
+    cors_origins_str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000,http://localhost:8006")
+    cors_origins = [origin.strip() for origin in cors_origins_str.split(",")]
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["Content-Length", "Content-Type"],
+    )
+    logger.info(f"CORS configured for origins: {cors_origins}")
+
     # Include routers
     app.include_router(mindmap.router, prefix="/api/v1", tags=["mindmap"])
     app.include_router(summary.router, prefix="/api/v1", tags=["summary"])
+
+    # Mount static files for serving extracted PDF images
+    # Images are stored in download_dir after MinerU extraction
+    download_path = Path(settings.download_dir)
+    download_path.mkdir(parents=True, exist_ok=True)  # Ensure directory exists
+    app.mount("/static/images", StaticFiles(directory=str(download_path)), name="images")
+    logger.info(f"Mounted static images directory: {download_path}")
 
     # Exception handlers
     @app.exception_handler(HTTPException)

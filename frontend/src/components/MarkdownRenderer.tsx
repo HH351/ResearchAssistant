@@ -1,11 +1,93 @@
-import { memo } from 'react';
+import { memo, useState, useCallback, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ImageOff } from 'lucide-react';
 
 interface MarkdownRendererProps {
   content: string;
   className?: string;
 }
+
+interface ImageWithLoadingProps {
+  src?: string;
+  alt?: string;
+}
+
+/**
+ * 独立的图片加载组件，避免在 ReactMarkdown 渲染时重新创建
+ * 处理了缓存图片不触发 onLoad 的问题
+ */
+const ImageWithLoading = memo(function ImageWithLoading({ src, alt }: ImageWithLoadingProps) {
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // 当 src 变化时重置状态
+  useEffect(() => {
+    setIsLoading(true);
+    setHasError(false);
+  }, [src]);
+
+  // 处理缓存图片：如果图片已经加载完成，直接设置状态
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setIsLoading(false);
+    }
+  }, [src]);
+
+  const handleLoad = useCallback(() => {
+    setIsLoading(false);
+  }, []);
+
+  const handleError = useCallback(() => {
+    setIsLoading(false);
+    setHasError(true);
+  }, []);
+
+  if (hasError) {
+    return (
+      <figure className="my-4 flex flex-col items-center">
+        <div className="w-full max-w-md h-48 bg-zinc-800 rounded-lg flex flex-col items-center justify-center text-zinc-500 border border-zinc-700">
+          <ImageOff className="w-8 h-8 mb-2" />
+          <span className="text-xs">图片加载失败</span>
+        </div>
+        {alt && (
+          <figcaption className="mt-2 text-xs text-zinc-400 text-center max-w-md">
+            {alt}
+          </figcaption>
+        )}
+      </figure>
+    );
+  }
+
+  return (
+    <figure className="my-4 flex flex-col items-center relative">
+      {isLoading && (
+        <div className="w-full max-w-md h-48 bg-zinc-800 rounded-lg animate-pulse flex items-center justify-center">
+          <span className="text-xs text-zinc-500">加载中...</span>
+        </div>
+      )}
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt || ''}
+        loading="lazy"
+        onLoad={handleLoad}
+        onError={handleError}
+        className={`max-w-full h-auto rounded-lg border border-zinc-700 shadow-md ${
+          isLoading ? 'invisible absolute top-0 left-0' : 'visible'
+        }`}
+        style={{ maxHeight: '400px' }}
+      />
+      {alt && !isLoading && (
+        <figcaption className="mt-2 text-xs text-zinc-400 text-center max-w-md">
+          {alt}
+        </figcaption>
+      )}
+    </figure>
+  );
+});
 
 /**
  * Markdown 渲染组件
@@ -100,6 +182,9 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         ),
         // 水平线
         hr: () => <hr className="border-zinc-700 my-3" />,
+        // 图片 - 支持图文总结的论文Figure
+        // 使用独立的 ImageWithLoading 组件避免状态问题
+        img: ({ src, alt }) => <ImageWithLoading src={src} alt={alt} />,
         // 表格
         table: ({ children }) => (
           <div className="overflow-x-auto my-2">

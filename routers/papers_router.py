@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 import sys
 sys.path.append('..')
 from database import get_db
-from models import User, Paper, Workspace
+from models import User, Paper, Workspace, PaperFigure
 from schemas import PaperSearch, PaperCreate, PaperResponse, PaperUploadResponse
 from auth import get_current_user, auth_integral_consume
 from config import settings
@@ -157,8 +157,8 @@ def format_paper_response(paper: Paper) -> dict:
             authors = []
     
     # 确定 PDF 可用性和来源类型
-    has_pdf = bool(paper.pdf_file_path or paper.pdf_url)
-    if paper.pdf_file_path:
+    has_pdf = bool(paper.pdf_file_path or paper.pdf_storage_url or paper.pdf_url)
+    if paper.pdf_file_path or paper.pdf_storage_url:
         pdf_source_type = "local"
     elif paper.pdf_url:
         pdf_source_type = "remote"
@@ -396,6 +396,47 @@ async def get_workspace_papers(
 
     papers = db.query(Paper).filter(Paper.workspace_id == workspace_id).all()
     return {'data': [format_paper_response(paper) for paper in papers]}
+
+@router.put("/{paper_id}")
+async def update_paper(
+    paper_id: str,
+    update_data: dict,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """更新论文信息（重命名等）"""
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限更新该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权更新该论文"
+        )
+
+    # 允许更新的字段
+    allowed_fields = {'title', 'abstract', 'authors', 'venue', 'publication_year'}
+
+    for field, value in update_data.items():
+        if field in allowed_fields and hasattr(paper, field):
+            setattr(paper, field, value)
+
+    db.commit()
+    db.refresh(paper)
+
+    logger.info(f"论文更新成功，ID: {paper.id}")
+    return format_paper_response(paper)
+
 
 @router.delete("/{paper_id}")
 async def delete_paper(
@@ -653,3 +694,425 @@ async def get_pdf(
             "Access-Control-Expose-Headers": "Content-Length",
         }
     )
+
+
+@router.get("/{paper_id}/pdf/stream")
+async def get_pdf_stream(
+    paper_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """流式获取论文PDF文件（二进制格式，支持缓存和Range请求）
+
+    优化版本：
+    - 直接返回PDF二进制，无Base64编码开销
+    - 支持ETag和If-None-Match条件请求
+    - 支持Range请求实现断点续传
+    - 添加Cache-Control头支持浏览器缓存
+    """
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 动态CORS头
+    origin = request.headers.get("origin", "")
+    cors_header = origin if origin in settings.cors_origins_list else (
+        settings.cors_origins_list[0] if settings.cors_origins_list else "*"
+    )
+
+    # 优先使用本地文件
+    if paper.pdf_storage_url:
+        pdf_path = Path(paper.pdf_storage_url)
+        if pdf_path.exists():
+            try:
+                file_stat = pdf_path.stat()
+                file_size = file_stat.st_size
+                file_mtime = file_stat.st_mtime_ns
+
+                # 生成ETag
+                etag = f'"{file_mtime}-{file_size}"'
+
+                # 检查条件请求
+                if_none_match = request.headers.get("if-none-match")
+                if if_none_match and if_none_match == etag:
+                    from fastapi import Response
+                    return Response(
+                        status_code=304,
+                        headers={
+                            "ETag": etag,
+                            "Access-Control-Allow-Origin": cors_header,
+                            "Access-Control-Allow-Credentials": "true",
+                        }
+                    )
+
+                # 检查Range请求
+                range_header = request.headers.get("range")
+                if range_header:
+                    # 解析Range头
+                    range_match = re.match(r'bytes=(\d+)-(\d*)', range_header)
+                    if range_match:
+                        start = int(range_match.group(1))
+                        end_str = range_match.group(2)
+                        end = int(end_str) if end_str else file_size - 1
+
+                        # 确保范围有效
+                        if start >= file_size:
+                            raise HTTPException(
+                                status_code=416,
+                                detail="Range Not Satisfiable"
+                            )
+                        end = min(end, file_size - 1)
+                        content_length = end - start + 1
+
+                        def iter_file_range():
+                            with open(pdf_path, "rb") as f:
+                                f.seek(start)
+                                remaining = content_length
+                                while remaining > 0:
+                                    chunk_size = min(65536, remaining)  # 64KB chunks
+                                    chunk = f.read(chunk_size)
+                                    if not chunk:
+                                        break
+                                    remaining -= len(chunk)
+                                    yield chunk
+
+                        return StreamingResponse(
+                            iter_file_range(),
+                            status_code=206,
+                            media_type="application/pdf",
+                            headers={
+                                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                                "Content-Length": str(content_length),
+                                "Accept-Ranges": "bytes",
+                                "ETag": etag,
+                                "Cache-Control": "private, max-age=86400",
+                                "Access-Control-Allow-Origin": cors_header,
+                                "Access-Control-Allow-Credentials": "true",
+                                "Access-Control-Expose-Headers": "Content-Length, Content-Range, ETag",
+                            }
+                        )
+
+                # 完整文件响应
+                return FileResponse(
+                    pdf_path,
+                    media_type="application/pdf",
+                    headers={
+                        "Accept-Ranges": "bytes",
+                        "ETag": etag,
+                        "Cache-Control": "private, max-age=86400",
+                        "Content-Length": str(file_size),
+                        "Access-Control-Allow-Origin": cors_header,
+                        "Access-Control-Allow-Credentials": "true",
+                        "Access-Control-Expose-Headers": "Content-Length, ETag, Accept-Ranges",
+                    }
+                )
+            except Exception as e:
+                logger.error(f"读取本地PDF文件失败: {e}")
+                # 继续尝试远程URL
+
+    # 如果没有本地文件，代理远程URL（流式返回）
+    if paper.pdf_url:
+        try:
+            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+                response = await client.get(paper.pdf_url)
+                if response.status_code == 200:
+                    pdf_bytes = response.content
+                    content_length = len(pdf_bytes)
+
+                    # 为远程PDF生成ETag（基于内容长度和URL）
+                    import hashlib
+                    url_hash = hashlib.md5(paper.pdf_url.encode()).hexdigest()[:8]
+                    etag = f'"{url_hash}-{content_length}"'
+
+                    # 检查条件请求
+                    if_none_match = request.headers.get("if-none-match")
+                    if if_none_match and if_none_match == etag:
+                        from fastapi import Response
+                        return Response(
+                            status_code=304,
+                            headers={
+                                "ETag": etag,
+                                "Access-Control-Allow-Origin": cors_header,
+                                "Access-Control-Allow-Credentials": "true",
+                            }
+                        )
+
+                    # 支持Range请求
+                    range_header = request.headers.get("range")
+                    if range_header:
+                        range_match = re.match(r'bytes=(\d+)-(\d*)', range_header)
+                        if range_match:
+                            start = int(range_match.group(1))
+                            end_str = range_match.group(2)
+                            end = int(end_str) if end_str else content_length - 1
+
+                            if start >= content_length:
+                                raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+                            end = min(end, content_length - 1)
+                            range_length = end - start + 1
+
+                            return StreamingResponse(
+                                iter([pdf_bytes[start:end+1]]),
+                                status_code=206,
+                                media_type="application/pdf",
+                                headers={
+                                    "Content-Range": f"bytes {start}-{end}/{content_length}",
+                                    "Content-Length": str(range_length),
+                                    "Accept-Ranges": "bytes",
+                                    "ETag": etag,
+                                    "Cache-Control": "private, max-age=3600",
+                                    "Access-Control-Allow-Origin": cors_header,
+                                    "Access-Control-Allow-Credentials": "true",
+                                    "Access-Control-Expose-Headers": "Content-Length, Content-Range, ETag",
+                                }
+                            )
+
+                    # 分块流式返回
+                    CHUNK_SIZE = 65536  # 64KB chunks
+
+                    def generate_chunks():
+                        for i in range(0, content_length, CHUNK_SIZE):
+                            yield pdf_bytes[i:i + CHUNK_SIZE]
+
+                    return StreamingResponse(
+                        generate_chunks(),
+                        media_type="application/pdf",
+                        headers={
+                            "Accept-Ranges": "bytes",
+                            "ETag": etag,
+                            "Cache-Control": "private, max-age=3600",
+                            "Content-Length": str(content_length),
+                            "Access-Control-Allow-Origin": cors_header,
+                            "Access-Control-Allow-Credentials": "true",
+                            "Access-Control-Expose-Headers": "Content-Length, ETag, Accept-Ranges",
+                        }
+                    )
+                else:
+                    logger.error(f"远程PDF请求失败: {response.status_code} - {paper.pdf_url}")
+        except Exception as e:
+            logger.error(f"代理远程PDF失败: {e}")
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="PDF文件不存在或无法获取"
+    )
+
+
+@router.get("/{paper_id}/figures")
+async def get_paper_figures(
+    paper_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文的所有Figure元数据（用于图文总结）"""
+    # 验证论文存在
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 获取所有Figure
+    figures = db.query(PaperFigure).filter(
+        PaperFigure.paper_id == paper_id
+    ).order_by(PaperFigure.figure_number).all()
+
+    return {
+        "data": [
+            {
+                "id": fig.id,
+                "figure_number": fig.figure_number,
+                "image_url": f"/papers/{paper_id}/figures/{fig.id}",
+                "caption": fig.caption,
+                "page_number": fig.page_number
+            }
+            for fig in figures
+        ]
+    }
+
+
+@router.get("/{paper_id}/figures/{figure_id}")
+async def get_figure_image(
+    paper_id: str,
+    figure_id: str,
+    compress: int = 0,  # 1 = enable compression
+    quality: int = 75,  # JPEG/WebP quality (1-100)
+    max_width: int = 800,  # Max width for resizing (0 = no limit)
+    format: str = "webp",  # Output format: webp, jpeg, png
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """获取论文Figure图片文件（用于图文总结的图片渲染）
+
+    支持图片压缩以加快传输速度：
+    - compress=1: 启用压缩
+    - quality: 压缩质量 (1-100, 默认75)
+    - max_width: 最大宽度 (默认800, 0=不限制)
+    - format: 输出格式 (webp/jpeg/png, 默认webp)
+
+    WebP 格式比 JPEG 体积小约 25-35%，推荐用于图文总结。
+    """
+    # 验证论文存在
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    if not paper:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="论文不存在"
+        )
+
+    # 验证用户有权限访问该论文
+    workspace = db.query(Workspace).filter(
+        Workspace.id == paper.workspace_id,
+        Workspace.user_id == current_user.id
+    ).first()
+
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="无权访问该论文"
+        )
+
+    # 获取Figure记录
+    figure = db.query(PaperFigure).filter(
+        PaperFigure.id == figure_id,
+        PaperFigure.paper_id == paper_id
+    ).first()
+
+    if not figure:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Figure不存在"
+        )
+
+    # 检查图片文件是否存在
+    # image_path 存储的是相对于 paperreader 服务的路径，如 /static/images/extract_xxx/images/xxx.jpg
+    # 需要通过 MIND_API 获取实际文件
+    from config import settings as app_settings
+
+    # 构建完整的 paperreader 图片 URL
+    paperreader_url = f"http://{app_settings.MIND_API_HOST}:{app_settings.MIND_API_PORT}{figure.image_path}"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(paperreader_url)
+            if response.status_code != 200:
+                logger.error(f"Failed to fetch figure from paperreader: {response.status_code}")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="图片文件不存在"
+                )
+            image_bytes = response.content
+            original_content_type = response.headers.get("content-type", "image/png")
+    except httpx.RequestError as e:
+        logger.error(f"Error fetching figure from paperreader: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="无法获取图片文件"
+        )
+
+    # 如果不需要压缩，直接返回原图
+    if not compress:
+        return StreamingResponse(
+            iter([image_bytes]),
+            media_type=original_content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+            }
+        )
+
+    # 使用 Pillow 进行压缩
+    try:
+        from PIL import Image
+        import io
+
+        # 加载图片
+        img = Image.open(io.BytesIO(image_bytes))
+
+        # 转换为 RGB（如果是 RGBA 或 P 模式）
+        if img.mode in ('RGBA', 'P'):
+            # 创建白色背景
+            background = Image.new('RGB', img.size, (255, 255, 255))
+            if img.mode == 'RGBA':
+                background.paste(img, mask=img.split()[3])  # 使用 alpha 通道作为 mask
+            else:
+                background.paste(img)
+            img = background
+        elif img.mode != 'RGB':
+            img = img.convert('RGB')
+
+        # 调整尺寸（保持宽高比）
+        if max_width > 0 and img.width > max_width:
+            ratio = max_width / img.width
+            new_height = int(img.height * ratio)
+            img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
+            logger.debug(f"Resized image from {img.width}x{img.height} to {max_width}x{new_height}")
+
+        # 压缩并输出
+        output = io.BytesIO()
+        quality = max(1, min(100, quality))  # 确保 quality 在有效范围内
+
+        if format.lower() == "webp":
+            img.save(output, format="WEBP", quality=quality, method=4)
+            content_type = "image/webp"
+        elif format.lower() == "jpeg" or format.lower() == "jpg":
+            img.save(output, format="JPEG", quality=quality, optimize=True)
+            content_type = "image/jpeg"
+        else:
+            img.save(output, format="PNG", optimize=True)
+            content_type = "image/png"
+
+        output.seek(0)
+        compressed_bytes = output.read()
+
+        logger.debug(f"Image compressed: {len(image_bytes)} -> {len(compressed_bytes)} bytes ({100 - len(compressed_bytes) * 100 // len(image_bytes)}% reduction)")
+
+        return StreamingResponse(
+            iter([compressed_bytes]),
+            media_type=content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+                "X-Original-Size": str(len(image_bytes)),
+                "X-Compressed-Size": str(len(compressed_bytes)),
+            }
+        )
+
+    except Exception as e:
+        logger.error(f"Image compression failed: {e}, returning original")
+        # 压缩失败时返回原图
+        return StreamingResponse(
+            iter([image_bytes]),
+            media_type=original_content_type,
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+            }
+        )

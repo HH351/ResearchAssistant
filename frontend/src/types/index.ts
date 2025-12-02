@@ -19,6 +19,8 @@ export interface Paper {
   pdf_url: string | null;
   pdf_storage_url: string | null;
   effective_pdf_url: string | null;  // 有效的PDF URL: 优先pdf_url, 否则从pdf_storage_url构造
+  has_pdf?: boolean;
+  pdf_source_type?: 'local' | 'remote' | null;
   citation_count: number;
   publication_year: number | null;
   venue: string | null;

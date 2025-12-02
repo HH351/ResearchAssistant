@@ -207,10 +207,12 @@ class MindService:
             }
         """
         mindmap_json = api_response.get("mindmap_json", {})
+        figures = api_response.get("figures", [])
 
         # Mind API already returns the nested structure - just wrap it
         return {
             "nodeData": mindmap_json,
             "summaries": [],  # Currently no summaries from Mind API
-            "arrows": []      # Currently no arrows from Mind API
+            "arrows": [],     # Currently no arrows from Mind API
+            "figures": figures  # Extracted figure metadata from MinerU
         }

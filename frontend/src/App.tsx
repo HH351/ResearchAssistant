@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider } from './contexts/AuthContext';
+import { TourProvider } from './components/tour';
 import WorkspacesPage from './pages/WorkspacesPage';
 import WorkspaceDetailPage from './pages/WorkspaceDetailPage';
 import PaperReadingPage from './pages/PaperReadingPage';
@@ -26,8 +27,10 @@ function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppRoutes />
-        <Toaster richColors position="top-right" theme="dark" />
+        <TourProvider>
+          <AppRoutes />
+          <Toaster richColors position="top-right" theme="dark" />
+        </TourProvider>
       </AuthProvider>
     </BrowserRouter>
   );

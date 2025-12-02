@@ -231,7 +231,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=30
 # LLM API 配置
 OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 OPENAI_API_KEY=your-llm-api-key
-OPENAI_MODEL=qwen-plus
+OPENAI_MODEL=gemini-2.5-flash-lite
 
 # Semantic Scholar API
 SEMANTIC_SCHOLAR_API_KEY=your-semantic-scholar-api-key
