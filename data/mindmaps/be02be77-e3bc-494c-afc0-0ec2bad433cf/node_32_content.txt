@@ -1,0 +1,1 @@
+4) AXPY: These operate on core-local fp16 data and use the four-way SIMD capability.

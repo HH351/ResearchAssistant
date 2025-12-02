@@ -1,0 +1,1 @@
+Compute arrays containing control cores, RISC-V based SIMT compute cores (CCs), and local SRAM. Data processing unit (DPU) attached to a DRAM (HBM) and a storage system. Network processing unit (NPU) building a distributed storage system.

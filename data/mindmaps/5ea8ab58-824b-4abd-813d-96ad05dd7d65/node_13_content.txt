@@ -1,0 +1,1 @@
+Cycle-accurate: Cycle-accurate simulators model components at a very low level [8, 9], whereas FARSI uses high-level analytica ^ + phase-driven models. Although cycle-accurate simula- tors offer higher accuracy, their extreme low agility is not suitable for DSSoCs.

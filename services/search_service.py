@@ -170,7 +170,7 @@ class SearchService:
     async def _get_task_status(self, task_id: str) -> Dict[str, Any]:
         """
         Get status and progress of a search task.
-
+ 
         Args:
             task_id: UUID of the search task
 

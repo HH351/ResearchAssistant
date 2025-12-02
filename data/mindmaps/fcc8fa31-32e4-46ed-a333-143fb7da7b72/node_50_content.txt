@@ -1,0 +1,5 @@
+·片外内存带宽 (off-die memory bandwidth)
+·单个芯片：
+·如果有片上memory die，则带宽由 memory die 提供; ·如果没有memory die，则由芯片边缘的W2W (wafer-to-wafer)通信带宽提供 (等于外围 互连带宽）。
+·机柜：
+·包含所有芯片的片外带宽 ^ + HIB 内部的 HBM带宽。

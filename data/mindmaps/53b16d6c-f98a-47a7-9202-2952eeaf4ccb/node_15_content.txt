@@ -1,0 +1,1 @@
+We evaluated these configurations for both 7 \mathrm { n m } and 5 \mathrm { { n m } } . Additionally, we considered a variety of system sizes by varying the number of compute cores per board and boards per system. The area measures we used for this study are from physical aware synthesis.

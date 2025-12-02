@@ -1,0 +1,4 @@
+3.4 Exploration Heuristic: System Selection
+We select the best of the generated and simulated neighbors. Neighbors’ fitness is quantified us- ing their design’s (metric) normalized distance to budget with a dampening factor to the metrics already meeting the budget (Equation (7)). m, D e s _ { m } , B u d _ { m } , and \alpha denote, a metric, design value for the metric, budget value for that metric, and dampening factor when the budget is met,
+<equation>
+If no improved designs are found, then we inform the system generation stage to target the task/block with the next highest distance (comparing to the last) in the next iteration. In addition, similar to SA, a standard Metropolis acceptance criterion [55] is used to choose the sub-optimal designs. This criterion uses a probability value based on temperature and distance to budget to sample a worse design. Temperature is dynamically lowered as the search advances to tighten the exploration perimeter.

@@ -1,0 +1,3 @@
+1) Input: The input image is converted to Poisson spike trains following [30]:
+<equation>
+where \nu _ { p } is the firing rate of the input corresponding to the pth pixel, c _ { p } the grayscale value of the p th pixel and \nu _ { \mathrm { t o t } } is the targeted total firing rate the input layer receives. In our case, we set \nu _ { \mathrm { t o t } } = 2 5 0 0 \mathrm { { H z } } . Each pattern is presented for 0 . 9 \mathrm { s } followed by 0.1 s of silence to allow the activity to decay.

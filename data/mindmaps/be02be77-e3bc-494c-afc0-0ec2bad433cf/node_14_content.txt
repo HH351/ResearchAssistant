@@ -1,0 +1,1 @@
+The memory, functional units, and instruction set are designed for high throughput numerical computation. The roughly 380,000 tiles each have their own fast SRAM memory. There is no shared memory. Local memory is 4 8 \ \mathrm { K B } , which totals 1 8 \ \mathrm { G B } across the wafer. The load-to-use latency is one cycle.

@@ -1,0 +1,1 @@
+It may be noted that the cost and performance models are decoupled, and any other system performance model whose performance estimates can be sensitive to such configuration parameters can also be used. For instance, our model uses a 3D SRAM performance model for 3D configuration (accounting for latency and bandwidth improvements) vs. non-3D configurations.

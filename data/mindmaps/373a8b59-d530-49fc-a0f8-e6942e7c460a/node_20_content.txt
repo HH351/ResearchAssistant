@@ -1,0 +1,17 @@
+A. Software Model
+The training of the software model is performed similarly to [27] using the TensorFlow [28] software with the properties detailed in the following.
+1) Input: The grayscale value of the input image pixels is transformed to a number between 0 and 1 and set as the activation of the units in the input layer.
+2) Units: The output x _ { k } of ReLU unit k is given by
+<equation>
+<table>
+where W _ { k l } is the weight of the connection from unit l to unit k , R : \mathbb { R }  \mathbb { R } is the activation function of a ReLU, and the sum runs over all indices l of units from the previous layer.
+3) Weights: The initial weights for layer n containing N _ { n } units are drawn from a normal distribution with a mean of zero and standard deviation
+<equation>
+where weight magnitudes > 2 \sigma _ { n } are dropped and re-picked.
+4) Training: The network is trained by mini-batch gradient- descent with momentum [29] minimizing the cost function
+<equation>
+where W is the matrix containing all network weights, \hat { \textbf { y } } _ { s } the one-hot vector for the true digit, ˜y = yN2nd hidden the scaled activity of the label layer and S the samples in the current batch of 100 samples.
+The first term in (4) is the euclidean distance between the predicted labels \tilde { \mathbf { y } } and the true labels \hat { \mathbf { y } } , rewarding correct and penalizing wrong activity. The second term of (4) regularizes the weights with \lambda = 0 . 0 0 1 , leading to the suppression of large weights to prevent overfitting.
+Per training step, the weights are updated according to
+<equation>
+where \Delta W _ { k l } is the change in weight, \eta = 0 . 0 5 is learning rate, and \gamma = 0 . 9 the momentum parameter. In foresight of the hardware implementation, W _ { k l } is clipped to [ - 1 , 1 ] .

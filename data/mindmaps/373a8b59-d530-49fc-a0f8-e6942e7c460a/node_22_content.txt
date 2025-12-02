@@ -1,0 +1,1 @@
+where \Delta W _ { k l } is the change in weight, \eta = 0 . 0 5 is learning rate, and \gamma = 0 . 9 the momentum parameter. In foresight of the hardware implementation, W _ { k l } is clipped to [ - 1 , 1 ] .

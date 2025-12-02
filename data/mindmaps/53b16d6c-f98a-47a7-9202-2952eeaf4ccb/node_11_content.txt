@@ -1,0 +1,1 @@
+It is pertinent to note that none of the existing works in literature simultaneously explore the performance and cost variation for chiplet-based systems wherein the integration scheme, technology node, system partitioning, and system size are simultaneously varied.

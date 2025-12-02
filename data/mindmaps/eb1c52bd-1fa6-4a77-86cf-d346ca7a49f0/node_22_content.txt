@@ -1,0 +1,1 @@
+Secondly, the number and position of cores can vary in each C G attribute. The number of cores affects the computation time of each layer, which in turn influences the overall pipeline computation time, as the slowest stage can stall the pipeline. Core positions can significantly impact the data transmission volume and congestion levels of the NoC.

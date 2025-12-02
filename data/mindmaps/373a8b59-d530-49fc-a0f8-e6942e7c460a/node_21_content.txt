@@ -1,0 +1,7 @@
+4) Training: The network is trained by mini-batch gradient- descent with momentum [29] minimizing the cost function
+<equation>
+where W is the matrix containing all network weights, \hat { \textbf { y } } _ { s } the one-hot vector for the true digit, ˜y = yN2nd hidden the scaled activity of the label layer and S the samples in the current batch of 100 samples.
+The first term in (4) is the euclidean distance between the predicted labels \tilde { \mathbf { y } } and the true labels \hat { \mathbf { y } } , rewarding correct and penalizing wrong activity. The second term of (4) regularizes the weights with \lambda = 0 . 0 0 1 , leading to the suppression of large weights to prevent overfitting.
+Per training step, the weights are updated according to
+<equation>
+where \Delta W _ { k l } is the change in weight, \eta = 0 . 0 5 is learning rate, and \gamma = 0 . 9 the momentum parameter. In foresight of the hardware implementation, W _ { k l } is clipped to [ - 1 , 1 ] .

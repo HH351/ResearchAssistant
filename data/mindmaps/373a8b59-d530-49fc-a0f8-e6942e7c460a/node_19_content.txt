@@ -1,0 +1,36 @@
+III. TRAINING A DEEP SPIKING NETWORK
+In the following, we describe our network model and training setup. Since we are using an abstract network of rectified linear units (ReLUs) and an equivalent spiking network of leaky integrate-and-fire (LIF) neurons in parallel, we will first describe the networks structure in abstract terms.
+Our network is modeled as a feed-forward directed graph as shown in fig. 5. The input layer, consisting of 100 units, is used to represent the input patterns that the network later learns to classify. Each of these classes is represented by one label unit. Between the input and label layers are two 15-unit hidden layers that learn particular features in the input space. The weights of the directed edges are learned during several phases of training, as described farther below.
+Our network was trained on a modified subset of the MNIST dataset of handwritten digits [26]. First, we decreased the resolution from 2 8 \times 2 8 pixels to 1 0 \times 1 0 pixels by bicubic interpolation. To account for the lower dissimilarity of the reduced resolution images, we restricted the dataset to the five digit classes \ " { } 0 \ " , “1”, “4”, “6” and “7”. This results in a training set of 30 690 and a test set of 5083 images.
+The spiking neural network is then trained in three phases:
+A. The software model of the network with rectified linear units (ReLUs) is trained with classical backpropagation.
+<image>
+<image>
+B. The resulting weights are converted to synaptic weights in an appropriately parametrized LIF network on the BrainScaleS hardware. C. The synaptic weights are further trained in a hardware- software training loop.
+A. Software Model
+The training of the software model is performed similarly to [27] using the TensorFlow [28] software with the properties detailed in the following.
+1) Input: The grayscale value of the input image pixels is transformed to a number between 0 and 1 and set as the activation of the units in the input layer.
+2) Units: The output x _ { k } of ReLU unit k is given by
+<equation>
+<table>
+where W _ { k l } is the weight of the connection from unit l to unit k , R : \mathbb { R }  \mathbb { R } is the activation function of a ReLU, and the sum runs over all indices l of units from the previous layer.
+3) Weights: The initial weights for layer n containing N _ { n } units are drawn from a normal distribution with a mean of zero and standard deviation
+<equation>
+where weight magnitudes > 2 \sigma _ { n } are dropped and re-picked.
+4) Training: The network is trained by mini-batch gradient- descent with momentum [29] minimizing the cost function
+<equation>
+where W is the matrix containing all network weights, \hat { \textbf { y } } _ { s } the one-hot vector for the true digit, ˜y = yN2nd hidden the scaled activity of the label layer and S the samples in the current batch of 100 samples.
+The first term in (4) is the euclidean distance between the predicted labels \tilde { \mathbf { y } } and the true labels \hat { \mathbf { y } } , rewarding correct and penalizing wrong activity. The second term of (4) regularizes the weights with \lambda = 0 . 0 0 1 , leading to the suppression of large weights to prevent overfitting.
+Per training step, the weights are updated according to
+<equation>
+where \Delta W _ { k l } is the change in weight, \eta = 0 . 0 5 is learning rate, and \gamma = 0 . 9 the momentum parameter. In foresight of the hardware implementation, W _ { k l } is clipped to [ - 1 , 1 ] .
+B. Neuromorphic Implementation
+1) Input: The input image is converted to Poisson spike trains following [30]:
+<equation>
+where \nu _ { p } is the firing rate of the input corresponding to the pth pixel, c _ { p } the grayscale value of the p th pixel and \nu _ { \mathrm { t o t } } is the targeted total firing rate the input layer receives. In our case, we set \nu _ { \mathrm { t o t } } = 2 5 0 0 \mathrm { { H z } } . Each pattern is presented for 0 . 9 \mathrm { s } followed by 0.1 s of silence to allow the activity to decay.
+2) Hardware Configuration: The network is mapped to the BrainScaleS hardware using the software stack detailed in Section II-B. Neurons of all layers, including the input layer, are randomly placed on 8 HICANNs. For input and on-wafer routing, 6 additional chips are used. These 14 HICANNs are connected to 5 different FPGAs. For each artificial neuron, four hardware neuron circuits are connected to form one logical neuron to increase the number of possible inputs. Except for the stimulus to the input layer, each pair of neurons in consecutive layers is connected with both an inhibitory and an excitatory synapse. This allows the weights to change sign during learning without having to change the configured topology. Therefore, the hardware-emulated network has a total of 3700 synapses.
+3) Neuron parameters: Despite the different input and output domain, the activation functions of ReLUs and LIF neurons share features, i.e., both have a threshold below which the output is zero and a positive gradient for suprathreshold input. Not all neuron features are required to mimic the ReLU behavior, therefore we disable the adaptation and exponential features of the AdEx model. The parameters and the neuron-to- neuron variation after calibration, see Section II-C, are listed in table II. To allow a balanced representation of positive and negative weights, the reversal potentials have been chosen as symmetric around the resting potential. The refractory period is set as small as possible to be close to a linear relation of the input to the output activity. Equation (1) is used to convert to hardware units with \alpha = 2 0 and s = 1 8 0 0 \mathrm { m V } , e.g., the target value of the resting potential on hardware equals 1 \mathrm { V }
+4) Weights: The trained weights W _ { k l } of the artificial network are converted to the 4 bit hardware weights W _ { k l } ^ { \prime } by
+<equation>
+Positive (negative) weights are assigned to excitatory (in- hibitory) synapses and the corresponding inhibitory (excita- tory) synapse is turned off.
+C. Hardware In The Loop

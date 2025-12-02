@@ -1,0 +1,1 @@
+Although the BrainScaleS software stack provides a user- friendly modeling interface and hides hardware specifics, all low-level settings are available to the expert user. In particular the experiments presented here make use of this feature, enabling fast iterative modification of synaptic weights and input stimuli.

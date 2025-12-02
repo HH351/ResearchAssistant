@@ -63,7 +63,8 @@ def get_ak_info_from_request(request: Request):
     if cookie:
         simple_cookie = SimpleCookie()
         simple_cookie.load(cookie)
-        access_key = simple_cookie["appAccessKey"].value
+
+        access_key = simple_cookie["appAccessKey"].value 
         app_key = simple_cookie["clientName"].value
     return access_key, app_key
 
@@ -81,6 +82,8 @@ async def get_current_user(
     # 从 cookie 中获取认证信息
     logging.info(f"Auth request: method={request.method}, headers={dict(request.headers)}")
     access_key, app_key = get_ak_info_from_request(request)
+
+
 
     if not access_key or not app_key:
         raise HTTPException(

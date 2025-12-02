@@ -36,7 +36,7 @@ class IdeaGenerator:
         if not osp.exists(task_desc_path):
             raise FileNotFoundError(f"Task description not found: {task_desc_path}")
         
-        with open(task_desc_path, 'r') as f:
+        with open(task_desc_path, "r", encoding="utf-8") as f:
             params = json.load(f)
         
         goal = params.get('task_description')

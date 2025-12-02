@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel, Field
 import uvicorn
-
+import traceback
 from internagent.stage_api import IdeaGenerator
 
 
@@ -196,9 +196,78 @@ def setup_task_directory(task_config: TaskConfig):
 
 
 
-# ============================================================================
-# 后台任务函数
-# ============================================================================
+# # ============================================================================
+# # 后台任务函数
+# # ============================================================================
+# async def run_idea_generation_task(request: IdeaGenerationRequest):
+#     """后台执行想法生成"""
+#     try:
+#         task_id = request.task_config.task_id
+#         task_status[task_id] = {
+#             'status': 'running',
+#             'current_progress': 'Setting up task...',
+#             'start_time': datetime.now().isoformat()
+#         }
+        
+#         # 设置任务目录
+#         output_dir = setup_task_directory(request.task_config)
+        
+#         # 创建 IdeaGenerator 实例
+#         @dataclass
+#         class Args:
+#             config: str = request.task_config.config_path
+#             task_dir: str = output_dir
+#             task_name: str = task_id
+#             ref_code_path: str = ""
+#             offline_feedback: str = ""
+        
+#         args = Args()
+#         task_logger = get_task_logger(task_id)
+#         idea_generator = IdeaGenerator(args, task_logger)
+#         idea_generators[task_id] = idea_generator  # 保存实例供后续使用
+        
+#         # 执行想法生成
+#         task_status[task_id]['current_progress'] = 'Generating ideas...'
+#         logger.info(f"Starting idea generation for task: {task_id}")
+        
+#         result = await idea_generator.generate_ideas()
+        
+#         # 检查是否需要反馈
+#         if isinstance(result, dict) and result.get('status') == 'awaiting_feedback':
+#             logger.info(f"Task {task_id} is awaiting user feedback")
+#             task_status[task_id] = {
+#                 'status': 'awaiting_feedback',
+#                 'current_progress': 'Waiting for user feedback'
+#             }
+            
+#             task_results[task_id] = {
+#                 'status': 'awaiting_feedback',
+#                 'current_ideas': result['ideas']
+#             }
+#             return
+             
+#     except Exception as e:
+#         logger.info(f"Task {task_id} failed: {str(e)}")
+#         import traceback
+#         error_trace = traceback.format_exc()
+        
+#         task_status[task_id] = {
+#             'status': 'failed',
+#             'current_progress': 'Failed',
+#             'end_time': datetime.now().isoformat(),
+#             'error': str(e),
+#             'traceback': error_trace
+#         }
+        
+#         task_results[task_id] = {
+#             'success': False,
+#             'error': str(e),
+#             'traceback': error_trace
+#         }
+
+
+#为了找出错误的版本
+
 async def run_idea_generation_task(request: IdeaGenerationRequest):
     """后台执行想法生成"""
     try:
@@ -245,10 +314,15 @@ async def run_idea_generation_task(request: IdeaGenerationRequest):
                 'current_ideas': result['ideas']
             }
             return
-             
+         
+        # 如果 generate_ideas 最终返回的是最终结果，你也可以在这里保存 result
+        task_status[task_id]['status'] = 'completed'
+        task_status[task_id]['current_progress'] = 'Completed'
+
     except Exception as e:
-        logger.info(f"Task {task_id} failed: {str(e)}")
-        import traceback
+        # ⭐ 关键：打印完整 traceback 到日志
+        logger.exception(f"Task {task_id} failed")
+
         error_trace = traceback.format_exc()
         
         task_status[task_id] = {
@@ -264,7 +338,6 @@ async def run_idea_generation_task(request: IdeaGenerationRequest):
             'error': str(e),
             'traceback': error_trace
         }
-
 
 async def process_user_feedback(task_id: str, feedback: Dict[str, Any]):
     """后台处理用户反馈并继续执行"""

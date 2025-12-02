@@ -42,7 +42,8 @@ async def stream_llm_response(
         ) as response:
             if response.status_code != 200:
                 error_text = await response.aread()
-                raise Exception(f"LLM API请求失败: {response.status_code} - {error_text.decode()}")
+                #raise Exception(f"LLM API请求失败: {response.status_code} - {error_text.decode()}")
+                raise Exception(f"LLM API请求失败: {response.status_code} - {error_text.decode()} -{settings.LLM_MODEL}")
             
             async for line in response.aiter_lines():
                 if line.startswith('data: '):

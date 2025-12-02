@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # LLM API配置
     LLM_API_BASE_URL: str
     LLM_API_KEY: str
-    LLM_MODEL: str = "qwen-plus"
+    LLM_MODEL: str = "qwen3-max"
 
     # Semantic Scholar API
     SEMANTIC_SCHOLAR_API_KEY: str
