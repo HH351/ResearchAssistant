@@ -1,0 +1,120 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies
+node_modules
+dist
+dist-ssr
+*.local
+
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+*$py.class
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*.swo
+*~
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Upload directory
+/backend/uploads/
+
+# Temporary scripts
+clear_*.sql
+clear_*.py
+temp_*.py
+temp_*.js
+debug_*.py
+test_script_*.py
+
+# TypeScript build info
+tsconfig.tsbuildinfo
+
+# Screenshot files
+*.png
+!public/*.png
+!src/assets/*.png
+
+# Claude Code related (AI guidance files)
+CLAUDE.md
+CLAUDE-*.md
+.claude/
+claudedocs/
+
+# OpenSpec proposals (if not needed in version control)
+openspec/changes/*/
+
+# Backup directories
+backups/
+backup/
+*.backup
+*.bak
+
+# Database dumps
+*.sql.dump
+*.db.backup
+
+# OS specific
+Thumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Migration tracking (project-specific temp files)
+MIGRATION_PROGRESS.md
+
+# Coverage reports
+.coverage
+htmlcov/
+*.cover
+.hypothesis/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Lock files (optional, team decision)
+# package-lock.json
+# pnpm-lock.yaml
+# poetry.lock
+
+/.roo
+/.serena
+.mcp.json
+.roomodes
+AGENTS.md
+SUMMARY_API_UPDATES.md

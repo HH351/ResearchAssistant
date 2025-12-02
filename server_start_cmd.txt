@@ -1,0 +1,4 @@
+search agent: uvicorn main:app  --host 127.0.0.1 --port 8066
+paper idea maker: uvicorn api_server:app  --host 127.0.0.1 --port 8089
+summary agent: uvicorn paperreader.api.main:create_app  --host 127.0.0.1 --port 8008
+main: uvicorn main:app  --host 127.0.0.1 --port 8000

@@ -1,0 +1,94 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-neutral-200;
+  }
+  
+  body {
+    @apply font-sans text-neutral-900 antialiased;
+  }
+}
+
+@layer components {
+  .mindmap-node {
+    animation: mindmap-node-enter 0.26s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+    transform-origin: left center;
+    transition: transform 0.24s ease, opacity 0.22s ease;
+  }
+
+  .mindmap-node-toggle {
+    transition: all 0.18s ease;
+  }
+
+  .mindmap-node-toggle:hover {
+    background: #141a2b;
+    border-color: rgba(129, 140, 248, 0.8);
+    transform: translateY(-50%) scale(1.05);
+  }
+
+  .mindmap-content-wrapper {
+    height: 100%;
+    transition: height 0.4s ease, opacity 0.35s ease, transform 0.35s ease;
+    transform-origin: top center;
+    overflow: hidden;
+  }
+
+  .mindmap-content-collapsed {
+    height: 0 !important;
+    opacity: 0;
+    transform: scaleY(0.96);
+    pointer-events: none;
+  }
+
+  .mindmap-content-expanded {
+    height: 100%;
+    opacity: 1;
+    transform: scaleY(1);
+    pointer-events: auto;
+  }
+
+  .mindmap-node-toggle:focus-visible {
+    outline: 2px solid #818cf8;
+    outline-offset: 2px;
+  }
+
+  @keyframes mindmap-node-enter {
+    from {
+      opacity: 0;
+      transform: translateX(-12px) scale(0.94);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+  }
+}
+
+@layer utilities {
+  .animate-slide-in {
+    animation: slideIn 0.3s ease-in-out;
+  }
+
+  @keyframes slideIn {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  /* 减少动画 - 无障碍支持 */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
