@@ -264,20 +264,31 @@ async def get_search_task_status(
     search_service: SearchService = Depends(get_search_service)
 ):
     """
-    Get status and progress of a search task.
+    获取搜索任务的状态与进度
 
-    Args:
-        task_id: UUID of the search task
-        current_user: Authenticated user from cookie
-        search_service: SearchService instance
+    参数说明Args:
 
-    Returns:
-        TaskStatus with current state and progress
-        When queue is enabled, may include queue_position and estimated_wait_seconds
+        task_id:搜索任务的 UUID
 
-    Raises:
-        HTTPException 404: Task not found or expired
-        HTTPException 500: Failed to retrieve task status
+        current_user：从 Cookie 中解析得到的已认证用户
+
+        search_service：SearchService 实例，用于查询任务状态
+
+    返回值（Returns）：
+
+        TaskStatus：包含当前任务状态与执行进度
+
+        当启用队列机制时，返回结果中可能额外包含：
+
+        queue_position：当前任务在队列中的位置
+
+        estimated_wait_seconds：预计等待时间（秒）
+
+    异常（Raises）：
+
+        HTTPException 404：任务不存在或已过期
+
+        HTTPException 500：获取任务状态失败
     """
     try:
         # Check if this is a queue task (starts with "task_")

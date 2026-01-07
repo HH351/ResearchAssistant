@@ -200,64 +200,64 @@ def format_paper_response(paper: Paper) -> dict:
 
 router = APIRouter(prefix="/papers", tags=["论文"])
 
-@router.post("/search")
-async def search_papers(
-    search_data: PaperSearch,
-    search_service: SearchService = Depends(get_search_service),
-    current_user: User = Depends(get_current_user),
-    # auth_result: dict = Depends(auth_integral_consume()),
-    db: Session = Depends(get_db)
-):
-    """搜索论文（调用Search Agent服务，聚合多源数据）"""
-    try:
-        # Note: offset-based pagination not supported by search agent
-        # Only limit parameter is used
-        results = await search_service.search_papers(
-            query=search_data.query,
-            limit=search_data.limit
-        )
+# @router.post("/search")
+# async def search_papers(
+#     search_data: PaperSearch,
+#     search_service: SearchService = Depends(get_search_service),
+#     current_user: User = Depends(get_current_user),
+#     # auth_result: dict = Depends(auth_integral_consume()),
+#     db: Session = Depends(get_db)
+# ):
+#     """搜索论文（调用Search Agent服务，聚合多源数据）"""
+#     try:
+#         # Note: offset-based pagination not supported by search agent
+#         # Only limit parameter is used
+#         results = await search_service.search_papers(
+#             query=search_data.query,
+#             limit=search_data.limit
+#         )
 
-        # Convert PaperSearchResult objects to dict format expected by frontend
-        papers = []
-        for result in results:
-            papers.append({
-                'semantic_scholar_id': result.id or result.semantic_scholar_id,
-                'title': result.title,
-                'authors': result.authors,
-                'abstract': result.abstract,
-                'publication_info': {
-                    'year': result.publication_year,
-                    'venue': result.venue or '',
-                },
-                'citation_count': result.citation_count,
-                'importance_score': result.relevance_score or result.citation_count,
-                'pdf_url': result.pdf_url
-            })
+#         # Convert PaperSearchResult objects to dict format expected by frontend
+#         papers = []
+#         for result in results:
+#             papers.append({
+#                 'semantic_scholar_id': result.id or result.semantic_scholar_id,
+#                 'title': result.title,
+#                 'authors': result.authors,
+#                 'abstract': result.abstract,
+#                 'publication_info': {
+#                     'year': result.publication_year,
+#                     'venue': result.venue or '',
+#                 },
+#                 'citation_count': result.citation_count,
+#                 'importance_score': result.relevance_score or result.citation_count,
+#                 'pdf_url': result.pdf_url
+#             })
 
-        return {
-            'data': {
-                'papers': papers,
-                'total': len(papers)
-            }
-        }
+#         return {
+#             'data': {
+#                 'papers': papers,
+#                 'total': len(papers)
+#             }
+#         }
 
-    except Exception as e:
-        error_msg = str(e)
-        if "timeout" in error_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="搜索请求超时"
-            )
-        elif "connect" in error_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="搜索服务暂时不可用"
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"搜索失败: {str(e)}"
-            )
+#     except Exception as e:
+#         error_msg = str(e)
+#         if "timeout" in error_msg.lower():
+#             raise HTTPException(
+#                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+#                 detail="搜索请求超时"
+#             )
+#         elif "connect" in error_msg.lower():
+#             raise HTTPException(
+#                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+#                 detail="搜索服务暂时不可用"
+#             )
+#         else:
+#             raise HTTPException(
+#                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#                 detail=f"搜索失败: {str(e)}"
+#             )
 
 @router.post("/", response_model=PaperResponse)
 async def create_paper(

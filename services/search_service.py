@@ -81,17 +81,17 @@ class SearchService:
 
     async def create_task_async(self, query: str, limit: int = 10) -> str:
         """
-        Create a search task asynchronously without waiting for completion.
+        异步创建搜索任务，不等待任务执行完成。
 
-        Args:
-            query: User search query (natural language or structured)
-            limit: Maximum number of results to return
+        参数说明（Args）：
+            query：用户的搜索查询（自然语言或结构化查询）
+            limit：返回结果的最大数量
 
-        Returns:
-            task_id: UUID of the created search task
+        返回值（Returns）：
+            task_id：创建的搜索任务的 UUID
 
-        Raises:
-            Exception: If task creation fails
+        异常（Raises）：
+            Exception：搜索任务创建失败时抛出
         """
         try:
             logger.info(f"Creating async search task: query='{query[:50]}...', limit={limit}")
@@ -103,18 +103,18 @@ class SearchService:
             raise
 
     async def get_task_status(self, task_id: str) -> TaskStatus:
+        """获取搜索任务的状态与执行进度。
+
+            参数说明（Args）：
+                task_id：搜索任务的 UUID
+
+            返回值（Returns）：
+                TaskStatus 对象，包含当前任务状态
+
+            异常（Raises）：
+                Exception：查询任务状态失败时抛出
         """
-        Get status and progress of a search task.
 
-        Args:
-            task_id: UUID of the search task
-
-        Returns:
-            TaskStatus object with current state
-
-        Raises:
-            Exception: If task lookup fails
-        """
         try:
             status_data = await self._get_task_status(task_id)
             return TaskStatus(**status_data)

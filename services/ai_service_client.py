@@ -1,8 +1,4 @@
-"""
-Base client for all external AI service communications.
-Provides unified interface with error handling, retries, and connection pooling.
-"""
-
+"""外部AI服务通信的基础客户端，统一接口，包含错误处理、重试、连接池等。"""
 import logging
 import asyncio
 from typing import Dict, Any, Optional
@@ -12,44 +8,44 @@ logger = logging.getLogger(__name__)
 
 
 class AIServiceError(Exception):
-    """Base exception for AI service errors"""
+    """AI服务错误的基类"""
     pass
 
 
 class ServiceTimeoutError(AIServiceError):
-    """Raised when a service request times out"""
-    def __init__(self, message: str = "Service request timed out"):
+    """当服务请求超时时抛出"""
+    def __init__(self, message: str = "服务请求超时"):
         self.message = message
         super().__init__(self.message)
 
 
 class ServiceRateLimitError(AIServiceError):
-    """Raised when a service returns 429 (Too Many Requests)"""
-    def __init__(self, message: str = "Service rate limit exceeded"):
+    """当服务返回 429（请求过多）时抛出"""
+    def __init__(self, message: str = "服务请求次数超限"):
         self.message = message
         super().__init__(self.message)
 
 
 class ServiceError(AIServiceError):
-    """Raised for 5xx server errors"""
+    """当服务返回 5xx 错误时抛出"""
     def __init__(self, status_code: int, message: str):
         self.status_code = status_code
         self.message = message
-        super().__init__(f"Service error {status_code}: {message}")
+        super().__init__(f"服务错误 {status_code}: {message}")
 
 
 class ServiceClientError(AIServiceError):
-    """Raised for 4xx client errors"""
+    """当服务返回 4xx 错误时抛出"""
     def __init__(self, status_code: int, message: str):
         self.status_code = status_code
         self.message = message
-        super().__init__(f"Client error {status_code}: {message}")
+        super().__init__(f"客户端错误 {status_code}: {message}")
 
 
 class AIServiceClient:
     """
-    Base client for external AI service communication.
-    Provides unified interface with automatic retries, error handling, and connection pooling.
+    用于外部AI服务通信的基类客户端。
+    提供统一接口，具备自动重试、错误处理和连接池功能。
     """
 
     def __init__(
@@ -60,20 +56,20 @@ class AIServiceClient:
         max_retries: int = 3
     ):
         """
-        Initialize the AI service client.
+        初始化 AI 服务客户端。
 
-        Args:
-            base_url: Base URL for the service
-            api_key: API key for authentication
-            timeout: Request timeout in seconds (default: 30.0)
-            max_retries: Maximum number of retry attempts (default: 3)
+        参数:
+            base_url: 服务的基本 URL
+            api_key: API 密钥，用于身份验证
+            timeout: 请求超时时间（默认：30.0秒）
+            max_retries: 最大重试次数（默认：3次）
         """
         self.base_url = base_url.rstrip('/')
         self.api_key = api_key
         self.timeout = timeout
         self.max_retries = max_retries
 
-        # Initialize httpx client with connection pooling
+        # 初始化 httpx 客户端，支持连接池
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout),
             limits=httpx.Limits(max_connections=100)
@@ -86,98 +82,98 @@ class AIServiceClient:
         **kwargs
     ) -> Dict[str, Any]:
         """
-        Make a request to the service with automatic retry and error handling.
+        向服务发起请求，自动重试并处理错误。
 
-        Args:
-            method: HTTP method (GET, POST, etc.)
-            endpoint: API endpoint (will be appended to base_url)
-            **kwargs: Additional arguments passed to httpx request
+        参数:
+            method: HTTP 请求方法（GET, POST 等）
+            endpoint: API 端点（将被附加到 base_url 后）
+            **kwargs: 传递给 httpx 请求的其他参数
 
-        Returns:
-            JSON response as dictionary
+        返回:
+            JSON 响应，格式为字典
 
-        Raises:
-            ServiceTimeoutError: If request times out
-            ServiceRateLimitError: If service returns 429
-            ServiceError: For 5xx server errors
-            ServiceClientError: For 4xx client errors
+        异常:
+            ServiceTimeoutError: 如果请求超时
+            ServiceRateLimitError: 如果服务返回 429 错误
+            ServiceError: 如果服务返回 5xx 错误
+            ServiceClientError: 如果服务返回 4xx 错误
         """
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
 
-        # Ensure headers exist
+        # 确保存在请求头
         if 'headers' not in kwargs:
             kwargs['headers'] = {}
 
-        # Add API key to headers if provided
+        # 如果提供了 API 密钥，加入请求头
         if self.api_key:
             kwargs['headers']['Authorization'] = f"Bearer {self.api_key}"
 
         last_exception = None
 
-        # Implement retry logic with exponential backoff
+        # 实现重试逻辑，采用指数退避（Exponential Backoff）
         for attempt in range(self.max_retries):
             try:
-                logger.debug(f"Sending {method} request to {url} (attempt {attempt + 1}/{self.max_retries})")
+                logger.debug(f"发送 {method} 请求到 {url} (尝试 {attempt + 1}/{self.max_retries})")
 
                 response = await self.client.request(method, url, **kwargs)
 
-                logger.debug(f"Received response: {response.status_code}")
+                logger.debug(f"收到响应: {response.status_code}")
 
-                # Handle different status codes
+                # 处理不同的状态码
                 if response.status_code in (200, 202):
-                    # 200 OK: Request succeeded
-                    # 202 Accepted: Request accepted for async processing
+                    # 200 OK: 请求成功
+                    # 202 Accepted: 请求已接受，等待异步处理
                     return response.json()
 
                 elif response.status_code == 429:
-                    # Rate limit error
+                    # 请求过多错误
                     if attempt < self.max_retries - 1:
-                        wait_time = 2 ** attempt  # Exponential backoff: 1s, 2s, 4s
-                        logger.warning(f"Rate limited. Retrying in {wait_time}s...")
+                        wait_time = 2 ** attempt  # 指数退避：1秒，2秒，4秒
+                        logger.warning(f"被限速。{wait_time}秒后重试...")
                         await asyncio.sleep(wait_time)
                         continue
                     else:
-                        raise ServiceRateLimitError(f"Rate limit exceeded after {self.max_retries} attempts")
+                        raise ServiceRateLimitError(f"超出请求次数限制，重试 {self.max_retries} 次后失败")
 
                 elif 400 <= response.status_code < 500:
-                    # Client error
+                    # 客户端错误
                     raise ServiceClientError(response.status_code, response.text)
 
                 elif 500 <= response.status_code < 600:
-                    # Server error
+                    # 服务器错误
                     if attempt < self.max_retries - 1:
-                        wait_time = 2 ** attempt  # Exponential backoff: 1s, 2s, 4s
-                        logger.warning(f"Server error {response.status_code}. Retrying in {wait_time}s...")
+                        wait_time = 2 ** attempt  # 指数退避：1秒，2秒，4秒
+                        logger.warning(f"服务器错误 {response.status_code}。{wait_time}秒后重试...")
                         await asyncio.sleep(wait_time)
                         continue
                     else:
                         raise ServiceError(response.status_code, response.text)
 
                 else:
-                    # Unexpected status code
-                    raise AIServiceError(f"Unexpected status code: {response.status_code}")
+                    # 未知的状态码
+                    raise AIServiceError(f"意外的状态码: {response.status_code}")
 
             except httpx.TimeoutException as e:
                 last_exception = e
                 if attempt < self.max_retries - 1:
-                    wait_time = 2  ** attempt  # Exponential backoff: 1s, 2s, 4s
-                    logger.warning(f"Timeout error. Retrying in {wait_time}s...")
+                    wait_time = 2 ** attempt  # 指数退避：1秒，2秒，4秒
+                    logger.warning(f"超时错误。{wait_time}秒后重试...")
                     await asyncio.sleep(wait_time)
                 else:
-                    raise ServiceTimeoutError(f"Request timed out after {self.max_retries} attempts")
+                    raise ServiceTimeoutError(f"请求超时，重试 {self.max_retries} 次后失败")
 
             except httpx.HTTPError as e:
                 last_exception = e
-                logger.error(f"HTTP error: {str(e)}")
-                raise AIServiceError(f"HTTP request failed: {str(e)}")
+                logger.error(f"HTTP 错误: {str(e)}")
+                raise AIServiceError(f"HTTP 请求失败: {str(e)}")
 
-        # If we get here, all retries failed
+        # 如果所有重试都失败，抛出最后的异常
         if last_exception:
-            raise AIServiceError(f"All retry attempts failed. Last error: {str(last_exception)}")
+            raise AIServiceError(f"所有重试失败。最后的错误: {str(last_exception)}")
         else:
-            raise AIServiceError("All retry attempts failed")
+            raise AIServiceError("所有重试失败")
 
     async def close(self):
-        """Close the client and release resources."""
-        logger.debug("Closing AIServiceClient")
+        """关闭客户端并释放资源。"""
+        logger.debug("关闭 AIServiceClient")
         await self.client.aclose()

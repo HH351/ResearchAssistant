@@ -306,6 +306,12 @@ class TaskQueueManager:
     ) -> SubmitResult:
         """
         Submit a task for processing.
+        提交一个任务（如 mindmap、idea、search、summary）到队列系统，支持 Redis 或内存两种后端。
+        检查任务去重缓存（dedup cache），防止同一用户、同一资源重复提交相同类型任务。如果已有任务在排队或运行，则返回已有任务信息（队列位置、预计等待时间等）。
+        支持强制提交（force=True），会清除旧的去重缓存，允许重新提交。
+        创建新任务对象，加入队列，并更新去重缓存。
+        如果队列已满，抛出 QueueFullError 并清理相关缓存。
+        返回任务提交结果，包括任务ID、状态、队列位置、预计等待时间、提示信息等。
 
         Args:
             task_type: Type of task (mindmap, idea, search, summary)

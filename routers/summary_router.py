@@ -36,10 +36,14 @@ def parse_source_id(source_id: str) -> tuple:
 
 
 def expand_source_id_range(start: str, end: str) -> set:
-    """Expand source_id range like ['P1.B3', 'P1.B8'] to all IDs in between.
+    """展开 source_id 范围，例如 ['P1.B3', 'P1.B8']，生成区间内的所有 ID。
 
-    Handles same-page ranges: P1.B3 to P1.B8 -> {P1.B3, P1.B4, ..., P1.B8}
-    Handles cross-page ranges: P1.B3 to P2.B5 -> all blocks on P1 from B3, all on P2 up to B5
+        支持同页范围:
+        P1.B3 到 P1.B8 -> {P1.B3, P1.B4, ..., P1.B8}
+
+        支持跨页范围:
+        P1.B3 到 P2.B5 -> 包含 P1 中从 B3 开始的所有区块,
+                        以及 P2 中直到 B5 为止的所有区块
     """
     result = set()
 
@@ -75,10 +79,12 @@ def expand_source_id_range(start: str, end: str) -> set:
 
 
 def get_node_source_ids(paper_id: str, node_id: str, db: Session) -> set:
-    """Get all source_ids covered by a node and its children recursively.
+    """递归获取某个节点及其所有子节点所覆盖的全部 source_id。
 
-    Expands source_id ranges (e.g., ["P1.B3", "P1.B8"]) to include all blocks in between.
+        支持展开 source_id 范围（例如 ["P1.B3", "P1.B8"]），
+        并包含区间内的所有区块 ID。
     """
+
     import logging
     _logger = logging.getLogger(__name__)
 
@@ -126,14 +132,16 @@ def fetch_paper_figures(
     db: Session,
     node_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    """Fetch figure metadata for a paper, filtered by node scope using source_ids.
+    """获取论文的图像（figure）元数据，并根据 source_id 对节点作用范围进行筛选。
 
-    If node_id is provided, only returns figures whose source_id falls within
-    the source_id range of that node and its children. Otherwise returns all figures.
+    如果提供 node_id，则仅返回其节点及所有子节点的 source_id 范围内的图像。
+    如果未提供 node_id，则返回该论文的全部图像。
 
-    Image URLs are constructed as backend proxy endpoints (/papers/{paper_id}/figures/{fig_id})
-    to avoid CORS issues and ensure accessibility in production deployments.
-    """
+    图像 URL 以后台代理接口形式构造
+    (/papers/{paper_id}/figures/{fig_id})，
+    以避免 CORS 问题，并确保在生产环境中的可访问性。
+"""
+
     import logging
     _logger = logging.getLogger(__name__)
 
@@ -177,7 +185,7 @@ async def extract_mindmap_content(
     node_id: Optional[str],
     db: Session
 ) -> str:
-    """Extract content from mindmap nodes based on scope"""
+    """基于作用范围从思维导图节点中提取内容"""
     if node_id:
         # Get specific node and its children
         def get_node_and_children(target_node_id: str, visited: set = None) -> list:
@@ -232,7 +240,7 @@ async def stream_from_summary_service(
     language: Optional[str] = None,
     figures: Optional[List[Dict[str, Any]]] = None
 ) -> AsyncGenerator[str, None]:
-    """Stream summary from external summary service"""
+    """从外部摘要服务流式获取摘要内容"""
     # Build summary service URL
     summary_url = f"http://{settings.SUMMARY_API_HOST}:{settings.SUMMARY_API_PORT}/api/v1/summary"
 
@@ -276,7 +284,7 @@ async def generate_summary(
     auth_result: dict = Depends(auth_integral_consume(event_value=settings.PHOTON_COST_SUMMARY)),
     db: Session = Depends(get_db)
 ):
-    """Generate stylized summary by proxying to external summary service"""
+    """通过代理调用外部摘要服务生成风格化摘要"""
     import logging
     logger = logging.getLogger(__name__)
 
