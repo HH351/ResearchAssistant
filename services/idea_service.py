@@ -1,8 +1,3 @@
-"""
-Idea service for research idea generation.
-Handles AI-powered research idea generation by calling external Idea API.
-"""
-
 import logging
 import sys
 sys.path.append('..')
@@ -14,43 +9,43 @@ logger = logging.getLogger(__name__)
 
 class IdeaService(AIServiceClient):
     """
-    Service for research idea generation via external Idea API.
+    通过外部 Idea API 提供研究创意生成服务。
 
-    Extends AIServiceClient to provide async task-based idea generation
-    with multi-session refinement support.
+    继承自 AIServiceClient，
+    提供基于异步任务的创意生成，并支持多会话的细化。
     """
 
     def __init__(self, base_url: str, timeout: float = 30.0, max_retries: int = 3):
         """
-        Initialize IdeaService.
+        初始化 IdeaService。
 
-        Args:
-            base_url: External Idea API base URL
-            timeout: Request timeout in seconds (default: 30.0)
-            max_retries: Maximum retry attempts (default: 3)
+        参数:
+            base_url: 外部 Idea API 基础 URL
+            timeout: 请求超时时间（单位：秒，默认值：30.0）
+            max_retries: 最大重试次数（默认值：3）
         """
         super().__init__(base_url, api_key="", timeout=timeout, max_retries=max_retries)
-        logger.info(f"IdeaService initialized with base_url={base_url}")
+        logger.info(f"IdeaService 初始化，base_url={base_url}")
 
     async def submit_task(self, task_config: Dict[str, Any]) -> str:
         """
-        Submit idea generation task to external Idea API.
+        将创意生成任务提交给外部 Idea API。
 
-        Args:
-            task_config: Task configuration containing:
-                - task_description: Task description (paper title)
-                - domain: Research domain (paper title)
-                - background: Background knowledge (paper content)
-                - constraints: Optional user constraints list
+        参数:
+            task_config: 任务配置，包含以下内容：
+                - task_description: 任务描述（论文标题）
+                - domain: 研究领域（论文标题）
+                - background: 背景知识（论文内容）
+                - constraints: 可选的用户约束列表
 
-        Returns:
-            Task ID string from Idea API
+        返回:
+            Idea API 返回的任务 ID 字符串
 
-        Raises:
-            AIServiceError: If submission fails
+        异常:
+            AIServiceError: 如果提交失败
         """
-        logger.info("Submitting idea generation task to Idea API")
-        logger.debug(f"Task config: {task_config}")
+        logger.info("将创意生成任务提交给 Idea API")
+        logger.debug(f"任务配置: {task_config}")
 
         try:
             response = await self.request(
@@ -61,35 +56,35 @@ class IdeaService(AIServiceClient):
 
             task_id = response.get("task_id")
             if not task_id:
-                raise AIServiceError("Idea API response missing task_id")
+                raise AIServiceError("Idea API 响应缺少 task_id")
 
-            logger.info(f"Task submitted successfully: task_id={task_id}")
+            logger.info(f"任务提交成功: task_id={task_id}")
             return task_id
 
         except AIServiceError:
             raise
         except Exception as e:
-            logger.error(f"Failed to submit task: {str(e)}")
-            raise AIServiceError(f"Task submission failed: {str(e)}")
+            logger.error(f"任务提交失败: {str(e)}")
+            raise AIServiceError(f"任务提交失败: {str(e)}")
 
     async def get_task_status(self, task_id: str) -> Dict[str, Any]:
         """
-        Poll task status from external Idea API.
+        从外部 Idea API 获取任务状态。
 
-        Args:
-            task_id: Task ID from submit_task
+        参数:
+            task_id: 从 submit_task 获取的任务 ID
 
-        Returns:
-            Task status containing:
-                - task_id: Task ID
-                - status: Task status (pending, running, awaiting_feedback, completed, failed)
-                - current_progress: Optional progress message
-                - current_ideas: Optional generated ideas
+        返回:
+            任务状态，包含以下内容：
+                - task_id: 任务 ID
+                - status: 任务状态（pending, running, awaiting_feedback, completed, failed）
+                - current_progress: 可选的当前进度信息
+                - current_ideas: 可选的生成创意
 
-        Raises:
-            AIServiceError: If status polling fails
+        异常:
+            AIServiceError: 如果状态查询失败
         """
-        logger.debug(f"Polling task status: task_id={task_id}")
+        logger.debug(f"获取任务状态: task_id={task_id}")
 
         try:
             response = await self.request(
@@ -99,37 +94,37 @@ class IdeaService(AIServiceClient):
 
             status = response.get("status")
             if not status:
-                raise AIServiceError("Idea API response missing status")
+                raise AIServiceError("Idea API 响应缺少 status")
 
-            logger.debug(f"Task status: {status}")
+            logger.debug(f"任务状态: {status}")
             return response
 
         except AIServiceError:
             raise
         except Exception as e:
-            logger.error(f"Failed to get task status: {str(e)}")
-            raise AIServiceError(f"Status polling failed: {str(e)}")
+            logger.error(f"获取任务状态失败: {str(e)}")
+            raise AIServiceError(f"状态查询失败: {str(e)}")
 
     async def submit_feedback(self, task_id: str, feedback: Dict[str, str]) -> Dict[str, Any]:
         """
-        Submit user feedback to continue task processing.
+        提交用户反馈以继续任务处理。
 
-        Args:
-            task_id: Task ID
-            feedback: Feedback object containing:
-                - content: User feedback content
+        参数:
+            task_id: 任务 ID
+            feedback: 包含以下内容的反馈对象：
+                - content: 用户反馈内容
 
-        Returns:
-            Feedback submission response containing:
-                - task_id: Task ID
-                - message: Success message
-                - status_url: Status polling URL
+        返回:
+            反馈提交响应，包含以下内容：
+                - task_id: 任务 ID
+                - message: 成功信息
+                - status_url: 状态查询的 URL
 
-        Raises:
-            AIServiceError: If feedback submission fails
+        异常:
+            AIServiceError: 如果反馈提交失败
         """
-        logger.info(f"Submitting feedback for task: task_id={task_id}")
-        logger.debug(f"Feedback: {feedback}")
+        logger.info(f"提交任务反馈: task_id={task_id}")
+        logger.debug(f"反馈内容: {feedback}")
 
         try:
             response = await self.request(
@@ -141,11 +136,11 @@ class IdeaService(AIServiceClient):
                 }
             )
 
-            logger.info(f"Feedback submitted successfully for task_id={task_id}")
+            logger.info(f"任务反馈成功提交，task_id={task_id}")
             return response
 
         except AIServiceError:
             raise
         except Exception as e:
-            logger.error(f"Failed to submit feedback: {str(e)}")
-            raise AIServiceError(f"Feedback submission failed: {str(e)}")
+            logger.error(f"提交反馈失败: {str(e)}")
+            raise AIServiceError(f"反馈提交失败: {str(e)}")

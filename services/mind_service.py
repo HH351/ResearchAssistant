@@ -1,8 +1,3 @@
-"""
-Mind service adapter for Mind API integration.
-Handles PDF-to-mindmap conversion via external Mind API service.
-"""
-
 import logging
 import sys
 sys.path.append('..')
@@ -14,54 +9,54 @@ logger = logging.getLogger(__name__)
 
 class MindService:
     """
-    Adapter for Mind API service integration.
+    用于 Mind API 集成的适配器。
 
-    Provides methods to submit PDFs for mindmap generation via external Mind API.
-    Mind API uses async processing - you must poll for results using the returned task_id.
+    提供通过外部 Mind API 提交 PDF 文件以生成思维导图的功能。
+    Mind API 使用异步处理 - 必须使用返回的 task_id 来轮询结果。
     """
 
     def __init__(self, client):
         """
-        Initialize MindService.
+        初始化 MindService。
 
-        Args:
-            client: AIServiceClient instance configured for Mind API
+        参数:
+            client: 配置好的 AIServiceClient 实例，用于 Mind API
         """
         self.client = client
-        logger.debug("MindService initialized")
+        logger.debug("MindService 初始化完成")
 
     async def upload_pdf_file(
         self,
         file_path: Union[str, Path]
     ) -> Dict[str, Any]:
         """
-        Upload a local PDF file to Mind API for mindmap generation.
+        将本地 PDF 文件上传到 Mind API 进行思维导图生成。
 
-        This uses multipart/form-data which is equivalent to:
+        这使用了 multipart/form-data，相当于：
         curl -X POST -F "file=@/path/to/paper.pdf" http://mind-api:8000/api/v1/mindmap/upload
 
-        Args:
-            file_path: Path to the PDF file
+        参数:
+            file_path: PDF 文件的路径
 
-        Returns:
-            Task information including task_id:
+        返回:
+            任务信息，包含 task_id：
             {
                 "task_id": "550e8400-e29b-41d4-a716-446655440000",
                 "status": "pending",
-                "message": "File uploaded successfully"
+                "message": "文件上传成功"
             }
         """
         file_path = Path(file_path)
-        logger.debug(f"Uploading PDF file: {file_path}")
+        logger.debug(f"上传 PDF 文件: {file_path}")
 
         if not file_path.exists():
-            raise FileNotFoundError(f"PDF file not found: {file_path}")
+            raise FileNotFoundError(f"未找到 PDF 文件: {file_path}")
 
-        # Using multipart/form-data with httpx
-        # The 'files' parameter creates a multipart/form-data request
-        # This is functionally equivalent to curl -F "file=@..."
+        # 使用 multipart/form-data 通过 httpx 进行文件上传
+        # 'files' 参数创建一个 multipart/form-data 请求
+        # 这相当于 curl -F "file=@..."
         files = {
-            'file': open(file_path, 'rb')  # Simple form: field name is 'file'
+            'file': open(file_path, 'rb')  # 简单表单：字段名为 'file'
         }
 
         try:
@@ -71,26 +66,26 @@ class MindService:
                 files=files
             )
         finally:
-            # Close the file handle
+            # 关闭文件句柄
             files['file'].close()
 
 
     async def submit_pdf_url(self, pdf_url: str) -> Dict[str, Any]:
         """
-        Submit a PDF URL to Mind API for mindmap generation.
+        提交 PDF URL 给 Mind API 进行思维导图生成。
 
-        Args:
-            pdf_url: URL to the PDF file
+        参数:
+            pdf_url: PDF 文件的 URL
 
-        Returns:
-            Task information including task_id:
+        返回:
+            任务信息，包含 task_id：
             {
                 "task_id": "550e8400-e29b-41d4-a716-446655440000",
                 "status": "pending",
-                "message": "URL submitted successfully"
+                "message": "URL 提交成功"
             }
         """
-        logger.debug(f"Submitting PDF URL: {pdf_url}")
+        logger.debug(f"提交 PDF URL: {pdf_url}")
 
         payload = {
             "url": pdf_url
@@ -108,16 +103,16 @@ class MindService:
         detail: bool = False
     ) -> Dict[str, Any]:
         """
-        Get task status from Mind API.
+        获取 Mind API 任务状态。
 
-        Args:
-            task_id: Mind API task ID
-            detail: If True, request detailed response with mindmap_json, source_map, etc.
+        参数:
+            task_id: Mind API 任务 ID
+            detail: 如果为 True，则请求返回详细信息，包括 mindmap_json、source_map 等。
 
-        Returns:
-            Task status and results (if completed)
+        返回:
+            任务状态和结果（如果已完成）
         """
-        logger.debug(f"Getting task status: {task_id}, detail={detail}")
+        logger.debug(f"获取任务状态: {task_id}, detail={detail}")
 
         params = {}
         if detail:
@@ -136,59 +131,59 @@ class MindService:
         timeout: float = 300.0
     ) -> Dict[str, Any]:
         """
-        Poll task status until completion or timeout.
+        轮询任务状态直到完成或超时。
 
-        Args:
-            task_id: Mind API task ID
-            poll_interval: Seconds between polls
-            timeout: Maximum seconds to wait
+        参数:
+            task_id: Mind API 任务 ID
+            poll_interval: 每次轮询的时间间隔（秒）
+            timeout: 最大等待时间（秒）
 
-        Returns:
-            Final task status with results (when status is 'completed')
+        返回:
+            最终任务状态和结果（当状态为 'completed' 时）
 
-        Raises:
-            TimeoutError: If task does not complete within timeout
-            Exception: If task fails
+        异常:
+            TimeoutError: 如果任务在超时内未完成
+            Exception: 如果任务失败
         """
         import asyncio
 
-        logger.debug(f"Waiting for task completion: {task_id}")
+        logger.debug(f"等待任务完成: {task_id}")
 
         elapsed = 0.0
         while elapsed < timeout:
             status = await self.get_task_status(task_id)
 
             if status.get("status") == "completed":
-                # Get detailed results
+                # 获取详细结果
                 return await self.get_task_status(task_id, detail=True)
             elif status.get("status") == "failed":
-                raise Exception(f"Task failed: {status.get('message', 'Unknown error')}")
+                raise Exception(f"任务失败: {status.get('message', '未知错误')}")
 
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-        raise TimeoutError(f"Task did not complete within {timeout} seconds")
+        raise TimeoutError(f"任务未在 {timeout} 秒内完成")
 
     def transform_mindmap_response(self, api_response: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Transform Mind API response format to internal format.
+        将 Mind API 响应格式转换为内部格式。
 
-        Mind API returns:
-        - mindmap_json: Tree structure with nested nodes
-        - source_map: Mapping of source markers to text/bbox info
+        Mind API 返回：
+        - mindmap_json: 带有嵌套节点的树形结构
+        - source_map: 标记源的文本/边界框信息的映射
 
-        Internal format expects:
-        - nodeData: Flattened nodes with node metadata
-        - summaries: Summary nodes (if any)
-        - arrows: Arrow connections (if any)
+        内部格式期望：
+        - nodeData: 扁平化的节点数据，包含节点元数据
+        - summaries: 摘要节点（如果有）
+        - arrows: 箭头连接（如果有）
 
-        Args:
-            api_response: Full response from Mind API (with detail=True)
+        参数:
+            api_response: 来自 Mind API 的完整响应（包含 detail=True）
 
-        Returns:
-            Transformed response in internal format
+        返回:
+            转换后的内部格式响应
 
-        Example:
+        示例:
             {
                 "nodeData": {
                     "label": "Root",
@@ -203,16 +198,17 @@ class MindService:
                     ]
                 },
                 "summaries": [...],
-                "arrows": [...]
+                "arrows": [...],
+                "figures": [...]
             }
         """
         mindmap_json = api_response.get("mindmap_json", {})
         figures = api_response.get("figures", [])
 
-        # Mind API already returns the nested structure - just wrap it
+        # Mind API 已经返回了嵌套结构 - 只需包装它
         return {
             "nodeData": mindmap_json,
-            "summaries": [],  # Currently no summaries from Mind API
-            "arrows": [],     # Currently no arrows from Mind API
-            "figures": figures  # Extracted figure metadata from MinerU
+            "summaries": [],  # 当前 Mind API 没有返回摘要
+            "arrows": [],     # 当前 Mind API 没有返回箭头
+            "figures": figures  # 从 MinerU 提取的图形元数据
         }

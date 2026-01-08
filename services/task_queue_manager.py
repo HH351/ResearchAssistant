@@ -91,14 +91,14 @@ class TaskQueueManager:
 
         # Backend-specific storage
         self._redis_client = None
-        self._queues: Dict[str, Any] = {}
-        self._workers: Dict[str, Any] = {}
-        self._executors: Dict[str, Callable] = {}
-        self._dedup_cache = None
+        self._queues: Dict[str, Any] = {} # 任务类型到任务队列实例的映射
+        self._workers: Dict[str, Any] = {} # 任务类型到队列工作者实例的映射
+        self._executors: Dict[str, Callable] = {} # 任务类型到执行函数的映射
+        self._dedup_cache = None  # 任务去重缓存，任务id到
 
         # Task store for status lookups
-        self._tasks: Dict[str, Any] = {}
-        self._task_lock = asyncio.Lock()
+        self._tasks: Dict[str, Any] = {}   # 任务ID到任务对象的映射（仅内存后端使用）  用于状态查询
+        self._task_lock = asyncio.Lock()   # 任务存储锁（仅内存后端使用）  用于状态查询
 
         # Worker ID for distributed workers
         self._worker_id = f"worker_{os.getpid()}_{uuid.uuid4().hex[:8]}"
@@ -136,20 +136,20 @@ class TaskQueueManager:
         await self._redis_client.ping()
         logger.info(f"Redis connection established: {self._redis_url}")
 
-    async def _init_memory_backend(self):
-        """Initialize in-memory backend components."""
-        from services.task_queue import TaskQueue
-        from services.queue_worker import QueueWorker
-        from services.dedup_cache import DedupCache
+    # async def _init_memory_backend(self):
+    #     """Initialize in-memory backend components."""
+    #     from services.task_queue import TaskQueue
+    #     from services.queue_worker import QueueWorker
+    #     from services.dedup_cache import DedupCache
 
-        self._dedup_cache = DedupCache()
+    #     self._dedup_cache = DedupCache()
 
-    async def _init_redis_backend(self):
-        """Initialize Redis backend components."""
-        await self._init_redis()
+    # async def _init_redis_backend(self):
+    #     """Initialize Redis backend components."""
+    #     await self._init_redis()
 
-        from services.redis_dedup_cache import RedisDedupCache
-        self._dedup_cache = RedisDedupCache(self._redis_client)
+    #     from services.redis_dedup_cache import RedisDedupCache
+    #     self._dedup_cache = RedisDedupCache(self._redis_client)
 
     def register_executor(
         self,
@@ -248,7 +248,7 @@ class TaskQueueManager:
             await worker.start()
 
     async def _start_redis_backend(self):
-        """Start Redis backend."""
+        """开始 Redis 后端。"""
         await self._init_redis()
 
         from services.redis_queue import RedisTaskQueue
@@ -279,7 +279,7 @@ class TaskQueueManager:
             await worker.start()
 
     async def stop(self):
-        """Stop all workers and cleanup."""
+        """停止所有工作者并清理资源."""
         if not self._enabled:
             return
 
@@ -305,26 +305,12 @@ class TaskQueueManager:
         force: bool = False
     ) -> SubmitResult:
         """
-        Submit a task for processing.
         提交一个任务（如 mindmap、idea、search、summary）到队列系统，支持 Redis 或内存两种后端。
         检查任务去重缓存（dedup cache），防止同一用户、同一资源重复提交相同类型任务。如果已有任务在排队或运行，则返回已有任务信息（队列位置、预计等待时间等）。
         支持强制提交（force=True），会清除旧的去重缓存，允许重新提交。
         创建新任务对象，加入队列，并更新去重缓存。
         如果队列已满，抛出 QueueFullError 并清理相关缓存。
         返回任务提交结果，包括任务ID、状态、队列位置、预计等待时间、提示信息等。
-
-        Args:
-            task_type: Type of task (mindmap, idea, search, summary)
-            user_id: User identifier
-            resource_id: Resource identifier (paper_id or query hash)
-            params: Task parameters
-
-        Returns:
-            SubmitResult with task_id and queue info
-
-        Raises:
-            QueueFullError: If queue is at capacity
-            ValueError: If task type is not registered
         """
         if not self._enabled:
             return await self._execute_directly(task_type, user_id, resource_id, params)

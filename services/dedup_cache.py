@@ -172,6 +172,8 @@ class DedupCache:
     async def stop_cleanup(self):
         """停止后台清理任务。"""
         if self._cleanup_task and not self._cleanup_task.done():
+            """self._cleanup_task.cancel() 会尝试取消清理任务。
+            然后通过 await self._cleanup_task 等待任务的取消操作完成。"""
             self._cleanup_task.cancel()
             try:
                 await self._cleanup_task

@@ -68,7 +68,7 @@ class TaskQueue:
         self.avg_duration = avg_duration
 
         # Internal asyncio queue
-        self._queue: asyncio.Queue[QueuedTask] = asyncio.Queue(maxsize=max_size)
+        self._queue: asyncio.Queue[QueuedTask] = asyncio.Queue(maxsize=max_size) # 实际存储任务的队列
 
         # Track tasks for position lookup (ordered list)
         self._pending_tasks: list[QueuedTask] = []
